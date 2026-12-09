@@ -1,16 +1,10 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
-import { ValidationPipe } from '@nestjs/common';
-
-const apiVersion = 'api/v1';
+import { API_PREFIX, configureApp } from './app.setup';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-
-  app.setGlobalPrefix('api/v1');
-
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
+  const app = configureApp(await NestFactory.create(AppModule));
 
   const config = new DocumentBuilder()
     .setTitle('CheckIt Task')
@@ -20,7 +14,7 @@ async function bootstrap() {
     .build();
 
   const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup(`${apiVersion}/docs`, app, document);
+  SwaggerModule.setup(`${API_PREFIX}/docs`, app, document);
 
   await app.listen(process.env.PORT ?? 3000);
 }

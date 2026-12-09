@@ -14,8 +14,8 @@
         <div class="auth-container">
             <h2>Connection Details</h2>
             <div class="input-group">
-                <label for="userId">User ID:</label>
-                <input type="text" id="userId" placeholder="Enter your user ID">
+                <label for="accessToken">Access token:</label>
+                <input type="text" id="accessToken" placeholder="Paste the accessToken from /auth/signin">
             </div>
             <div class="input-group">
                 <label for="orderId">Order ID:</label>
@@ -98,26 +98,23 @@
 
         // Connect button handler
         connectBtn.addEventListener('click', () => {
-            const userId = document.getElementById('userId').value;
-            const orderId = document.getElementById('orderId').value;
+            const token = document.getElementById('accessToken').value.trim();
+            const orderId = document.getElementById('orderId').value.trim();
             
-            if (!userId || !orderId) {
-                alert('Please enter both user ID and chat room ID');
+            if (!token || !orderId) {
+                alert('Please enter both an access token and an order ID');
                 return;
             }
 
-            // Connect to WebSocket with query parameters
+            // The server takes identity from the token; oid only selects the room
             socket = io('http://localhost:3000', {
                 path: '/api/v1/chat',
-                query: {
-                    uid: userId,
-                    oid: orderId
-                }
+                auth: { token },
+                query: { oid: orderId }
             });
-            
 
-            // Store userId for message display
-            socket.userId = userId;
+            // Used only to style our own messages; the server never trusts it
+            socket.userId = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub;
 
             // Connection event handlers
             socket.on('connect', () => {

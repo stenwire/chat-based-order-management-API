@@ -3,60 +3,72 @@ import {
   WebSocketServer,
   SubscribeMessage,
   OnGatewayConnection,
-  OnGatewayDisconnect,
   ConnectedSocket,
   MessageBody,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { ChatsService } from './chats.service';
 import { WsException } from '@nestjs/websockets';
+import { AccessTokenService } from '../auth/access-token.service';
+import { AuthUser } from '../auth/jwt-payload';
 
-interface ChatSocket extends Socket {
-  userId: string;
+interface ChatSession {
+  user: AuthUser;
   orderId: string;
+}
+
+type ChatSocket = Socket & { data: Partial<ChatSession> };
+
+const roomName = (orderId: string) => `room:${orderId}`;
+
+export function extractHandshakeToken(client: Socket): string | undefined {
+  const fromAuth = client.handshake.auth?.token;
+  const raw =
+    typeof fromAuth === 'string' && fromAuth
+      ? fromAuth
+      : client.handshake.headers?.authorization;
+
+  if (typeof raw !== 'string') {
+    return undefined;
+  }
+
+  return raw.replace(/^Bearer\s+/i, '').trim() || undefined;
 }
 
 @WebSocketGateway({
   path: '/api/v1/chat',
   cors: true,
 })
-export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class ChatsGateway implements OnGatewayConnection {
   @WebSocketServer()
   server: Server;
 
-  constructor(private readonly chatsService: ChatsService) {}
+  constructor(
+    private readonly chatsService: ChatsService,
+    private readonly accessTokens: AccessTokenService,
+  ) {}
 
   async handleConnection(client: ChatSocket) {
     try {
-      const { oid: orderId, uid: userId } = client.handshake.query;
-
-      if (
-        !orderId ||
-        !userId ||
-        Array.isArray(orderId) ||
-        Array.isArray(userId)
-      ) {
-        throw new WsException('Invalid chat room ID or user ID');
+      const token = extractHandshakeToken(client);
+      if (!token) {
+        throw new WsException('Missing access token');
       }
 
-      // Validate access
-      const hasAccess = await this.chatsService.validateChatAccess(
-        orderId,
-        userId,
-      );
+      const user = await this.accessTokens.verify(token);
 
-      if (!hasAccess) {
-        throw new WsException('Access denied');
+      // `oid` only selects the room; identity always comes from the token.
+      const { oid: orderId } = client.handshake.query;
+      if (typeof orderId !== 'string' || !orderId) {
+        throw new WsException('Missing order ID');
       }
 
-      // Store IDs in socket instance for later use
-      client.userId = userId;
-      client.orderId = orderId;
+      await this.chatsService.assertCanJoin(orderId, user.id);
 
-      // Join the chat room
-      client.join(`room:${orderId}`);
+      client.data.user = user;
+      client.data.orderId = orderId;
+      await client.join(roomName(orderId));
 
-      // Send chat history to the user
       const history = await this.chatsService.getChatHistory(orderId);
       client.emit('chatHistory', history);
     } catch (error) {
@@ -65,10 +77,13 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
   }
 
-  handleDisconnect(client: ChatSocket) {
-    if (client.orderId) {
-      client.leave(`room:${client.orderId}`);
+  // Messages can arrive while the async handshake check is still running.
+  private session(client: ChatSocket): ChatSession {
+    const { user, orderId } = client.data;
+    if (!user || !orderId) {
+      throw new WsException('Not authenticated');
     }
+    return { user, orderId };
   }
 
   @SubscribeMessage('message')
@@ -77,17 +92,19 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() content: string,
   ) {
     try {
+      const { user, orderId } = this.session(client);
+
       if (!content?.trim()) {
         throw new WsException('Message content cannot be empty');
       }
 
       const message = await this.chatsService.saveMessage(
-        client.userId,
-        client.orderId,
+        user.id,
+        orderId,
         content,
       );
 
-      this.server.to(`room:${client.orderId}`).emit('message', message);
+      this.server.to(roomName(orderId)).emit('message', message);
 
       return { success: true };
     } catch (error) {
@@ -101,26 +118,20 @@ export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @MessageBody() closingSummary: string,
   ) {
     try {
+      const { user, orderId } = this.session(client);
+
       if (!closingSummary?.trim()) {
         throw new WsException('Closing summary cannot be empty');
       }
 
-      await this.chatsService.closeChat(
-        client.orderId,
-        client.userId,
-        closingSummary,
-      );
+      await this.chatsService.closeChat(orderId, user.id, closingSummary);
 
-      this.server.to(`room:${client.orderId}`).emit('chatClosed', {
-        orderId: client.orderId,
+      this.server.to(roomName(orderId)).emit('chatClosed', {
+        orderId,
         closingSummary,
       });
 
-      // Disconnect all clients in this room
-      const sockets = await this.server
-        .in(`room:${client.orderId}`)
-        .fetchSockets();
-      sockets.forEach((socket) => socket.disconnect(true));
+      this.server.in(roomName(orderId)).disconnectSockets(true);
 
       return { success: true };
     } catch (error) {

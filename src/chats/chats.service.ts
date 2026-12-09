@@ -11,13 +11,8 @@ export class ChatsService {
   constructor(private readonly prisma: PrismaService) {}
 
   private async getChatRoom(orderId: string) {
-    const chatRoom = await this.prisma.chatRoom.findFirst({
-      where: {
-        orderId: orderId,
-      },
-      include: {
-        user: true,
-      },
+    const chatRoom = await this.prisma.chatRoom.findUnique({
+      where: { orderId },
     });
 
     if (!chatRoom) {
@@ -27,26 +22,17 @@ export class ChatsService {
     return chatRoom;
   }
 
-  async validateChatAccess(orderId: string, userId: string): Promise<boolean> {
+  // Only the order's owner and the room's assigned admin may join.
+  async assertCanJoin(orderId: string, userId: string): Promise<void> {
     const chatRoom = await this.getChatRoom(orderId);
 
     if (chatRoom.status === ChatRoomStatus.CLOSED) {
       throw new ForbiddenException('Chat room is closed');
     }
 
-    if (chatRoom.userId === userId) {
-      return true;
+    if (chatRoom.userId !== userId && chatRoom.adminId !== userId) {
+      throw new ForbiddenException('Access denied');
     }
-
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-    });
-
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
-
-    return user.role === UserRole.ADMIN;
   }
 
   async saveMessage(userId: string, orderId: string, content: string) {

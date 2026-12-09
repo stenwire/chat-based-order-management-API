@@ -55,23 +55,22 @@ $ npm run start:dev
 > #### If you got everything right, you should be able to access the web socket here: http://localhost:3000/api/v1/chat
 
 ### Interacting with the websocket:
-#### TODO:
-- Connection is ony available via SocketIo
-- Create an admin and a normal user account
-- Create an order, which automatically creates a chat room for communication
-- Obtain the Order Id and respective user ID
+- Connection is only available via Socket.IO, at path `/api/v1/chat`.
+- Create an admin and a normal user account, and sign in to get each one's `accessToken`.
+- Create an order as the user. This also creates its chat room and assigns an admin.
+- Connect with the access token and the order ID. The server takes your identity from the token; `oid` only selects the room.
 
-#### Create two different sessions(admin and user) using your obtained order and user ID as shown below:
+```js
+const socket = io('http://localhost:3000', {
+  path: '/api/v1/chat',
+  auth: { token: '<accessToken>' }, // or an `Authorization: Bearer <accessToken>` header
+  query: { oid: '<order_id>' },
+});
+```
 
-```bash
-# User session:
-http://localhost:3000/api/v1/chat?uid=<user_id>&oid=<order_id>
-```
-```bash
-# Admin session:
-http://localhost:3000/api/v1/chat?uid=<admin_id>&oid=<order_id>
-```
-If you find it difficult accessing the socket chat sessions, I have provided an HTML file in the root directory named `chat.html` load the html file in your browser, load it again in an incognito window to isolate sessions, then enter in your respective IDs.
+Only the order's owner and the room's assigned admin can join. A missing, invalid or expired token, or any other user, receives an `error` event and is disconnected.
+
+To try it in a browser, open `chat.html` from the root directory, paste an access token and an order ID, and connect. Open it again in an incognito window with the other account's token to chat between the two.
 
 ### Screenshot of HTML file:
 <p align="center">
@@ -88,6 +87,12 @@ $ make run-e2e-test # e2e tests
 > ⚠️ Find other Make commands in the Makefile located in the root directory
 
 ---
+
+## Breaking changes
+
+Changes from the December 2026 hardening work that existing clients must adapt to:
+
+- **WebSocket authentication.** The handshake now requires an access token in `auth.token` (or an `Authorization: Bearer` header). The `uid` query parameter is ignored. Admins can only join rooms they are assigned to.
 
 ## Why did I use Docker and Makefile
 The combination of **Docker** and a **Makefile** is highly effective for local development because it simplifies and standardizes the development environment and workflows:

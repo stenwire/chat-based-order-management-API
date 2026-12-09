@@ -5,7 +5,7 @@ import { NotFoundException, ForbiddenException } from '@nestjs/common';
 
 const mockPrismaService = {
   chatRoom: {
-    findFirst: jest.fn(),
+    findUnique: jest.fn(),
     update: jest.fn(),
   },
   user: {
@@ -26,6 +26,7 @@ describe('ChatsService', () => {
   let prisma: typeof mockPrismaService;
 
   beforeEach(async () => {
+    jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ChatsService,
@@ -42,22 +43,21 @@ describe('ChatsService', () => {
   });
 
   describe('getChatRoom', () => {
-    it('should fetch chat room from DB if not in cache', async () => {
+    it('looks the room up by its order', async () => {
       const orderId = 'test-order';
       const dbChatRoom = { id: 'room-id', orderId };
-      prisma.chatRoom.findFirst.mockResolvedValueOnce(dbChatRoom);
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(dbChatRoom);
 
       const result = await service['getChatRoom'](orderId);
       expect(result).toBe(dbChatRoom);
-      expect(prisma.chatRoom.findFirst).toHaveBeenCalledWith({
+      expect(prisma.chatRoom.findUnique).toHaveBeenCalledWith({
         where: { orderId },
-        include: { user: true },
       });
     });
 
     it('should throw NotFoundException if chat room is not found', async () => {
       const orderId = 'test-order';
-      prisma.chatRoom.findFirst.mockResolvedValueOnce(null);
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(null);
 
       await expect(service['getChatRoom'](orderId)).rejects.toThrow(
         NotFoundException,
@@ -65,42 +65,48 @@ describe('ChatsService', () => {
     });
   });
 
-  describe('validateChatAccess', () => {
-    it('should allow access if user is the chat room owner', async () => {
-      const orderId = 'test-order';
-      const userId = 'user-id';
-      const chatRoom = { id: 'room-id', userId, status: 'ACTIVE' };
-      prisma.chatRoom.findFirst.mockResolvedValueOnce(chatRoom);
+  describe('assertCanJoin', () => {
+    const openRoom = {
+      id: 'room-id',
+      userId: 'owner-id',
+      adminId: 'admin-id',
+      status: 'OPEN',
+    };
 
-      const result = await service.validateChatAccess(orderId, userId);
-      expect(result).toBe(true);
+    it('allows the order owner', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(openRoom);
+
+      await expect(
+        service.assertCanJoin('test-order', 'owner-id'),
+      ).resolves.toBeUndefined();
     });
 
-    it('should allow access if user is an admin', async () => {
-      const orderId = 'test-order';
-      const userId = 'admin-id';
-      const chatRoom = {
-        id: 'room-id',
-        userId: 'other-user',
-        status: 'ACTIVE',
-      };
-      const adminUser = { id: userId, role: 'ADMIN' };
-      prisma.chatRoom.findFirst.mockResolvedValueOnce(chatRoom);
-      prisma.user.findUnique.mockResolvedValueOnce(adminUser);
+    it('allows the assigned admin', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(openRoom);
 
-      const result = await service.validateChatAccess(orderId, userId);
-      expect(result).toBe(true);
+      await expect(
+        service.assertCanJoin('test-order', 'admin-id'),
+      ).resolves.toBeUndefined();
     });
 
-    it('should throw ForbiddenException if chat room is closed', async () => {
-      const orderId = 'test-order';
-      const userId = 'user-id';
-      const chatRoom = { id: 'room-id', userId, status: 'CLOSED' };
-      prisma.chatRoom.findFirst.mockResolvedValueOnce(chatRoom);
+    it('rejects anyone else, including other admins', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(openRoom);
 
-      await expect(service.validateChatAccess(orderId, userId)).rejects.toThrow(
-        ForbiddenException,
-      );
+      await expect(
+        service.assertCanJoin('test-order', 'other-admin-id'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('rejects everyone once the room is closed', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce({
+        ...openRoom,
+        status: 'CLOSED',
+      });
+
+      await expect(
+        service.assertCanJoin('test-order', 'owner-id'),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 
@@ -111,7 +117,7 @@ describe('ChatsService', () => {
       const content = 'Hello World';
       const chatRoom = { id: 'room-id', orderId };
       const createdMessage = { id: 'message-id', content };
-      prisma.chatRoom.findFirst.mockResolvedValueOnce(chatRoom);
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(chatRoom);
       prisma.message.create.mockResolvedValueOnce(createdMessage);
 
       const result = await service.saveMessage(userId, orderId, content);

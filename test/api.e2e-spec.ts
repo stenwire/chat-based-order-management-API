@@ -1,10 +1,9 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe, HttpStatus } from '@nestjs/common';
+import { INestApplication, HttpStatus } from '@nestjs/common';
 import * as request from 'supertest';
-import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { UserRole, ChatRoomStatus, OrderStatus } from '@prisma/client';
 import { JwtService } from '@nestjs/jwt';
+import { API, cleanDatabase as wipe, createTestApp } from './support';
 
 // Test data interfaces for better type safety
 interface TestUser {
@@ -61,26 +60,10 @@ describe('E2E Tests', () => {
     };
   };
 
-  const cleanDatabase = async () => {
-    await prisma.message.deleteMany();
-    await prisma.chatRoom.deleteMany();
-    await prisma.order.deleteMany();
-    await prisma.user.deleteMany();
-  };
+  const cleanDatabase = () => wipe(prisma);
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(new ValidationPipe());
-
-    prisma = app.get(PrismaService);
-    jwtService = app.get(JwtService);
-
-    await app.init();
-    await app.listen(3333);
+    ({ app, prisma, jwt: jwtService } = await createTestApp());
 
     // Clean database before tests
     await cleanDatabase();
@@ -115,7 +98,7 @@ describe('E2E Tests', () => {
   });
 
   describe('Auth Flow', () => {
-    const authEndpoint = '/auth';
+    const authEndpoint = `${API}/auth`;
 
     it('should register a new user', async () => {
       const response = await request(app.getHttpServer())
@@ -163,7 +146,7 @@ describe('E2E Tests', () => {
   });
 
   describe('Orders Flow', () => {
-    const ordersEndpoint = '/orders';
+    const ordersEndpoint = `${API}/orders`;
 
     const createTestOrder = async (token: string) => {
       const response = await request(app.getHttpServer())
@@ -262,7 +245,7 @@ describe('E2E Tests', () => {
   });
 
   describe('ChatRooms Flow', () => {
-    const chatRoomsEndpoint = '/chatrooms';
+    const chatRoomsEndpoint = `${API}/chatrooms`;
 
     beforeAll(async () => {
       const chatRoom2 = await prisma.chatRoom.findUnique({

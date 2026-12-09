@@ -1,23 +1,20 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
 import * as request from 'supertest';
-import { AppModule } from './../src/app.module';
+import { API, createTestApp, TestContext } from './support';
 
 describe('AppController (e2e)', () => {
-  let app: INestApplication;
+  let ctx: TestContext;
 
-  beforeEach(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    await app.init();
+  beforeAll(async () => {
+    ctx = await createTestApp();
   });
 
-  it('/ (GET)', () => {
-    return request(app.getHttpServer())
-      .get('/')
+  afterAll(async () => {
+    await ctx.app.close();
+  });
+
+  it(`${API} (GET) requires authentication`, () => {
+    return request(ctx.app.getHttpServer())
+      .get(API)
       .expect(401)
       .expect({ message: 'Unauthorized', statusCode: 401 });
   });
