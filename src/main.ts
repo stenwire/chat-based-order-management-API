@@ -4,7 +4,7 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { API_PREFIX, configureApp } from './app.setup';
 
 async function bootstrap() {
-  const app = configureApp(await NestFactory.create(AppModule));
+  const app = await configureApp(await NestFactory.create(AppModule));
 
   const config = new DocumentBuilder()
     .setTitle('CheckIt Task')

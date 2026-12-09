@@ -1,4 +1,4 @@
-.PHONY: install build dev docker-build docker-up docker-down prisma-generate prisma-migrate
+.PHONY: install build dev docker-build docker-up docker-down docker-scale-up prisma-generate prisma-migrate
 
 compose_service = api
 
@@ -33,6 +33,10 @@ init-docker-up:
 
 docker-down:
 	docker-compose down
+
+# Two API instances behind nginx on :8080 (also :3001 and :3002)
+docker-scale-up:
+	docker-compose --profile scale up --build
 
 prisma-migrate:
 	docker-compose exec ${compose_service} npx prisma migrate dev

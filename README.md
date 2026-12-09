@@ -85,6 +85,15 @@ Each new order's chat room goes to the admin with the fewest `OPEN` rooms; ties 
 ### Order status history
 Every status change is stored in `OrderStatusHistory` (from, to, who made it, when), written in the same transaction as the change, plus one entry for the order's creation. `GET /api/v1/orders/:id/history` returns it oldest first, to the order's owner and to admins.
 
+### Running more than one instance
+Socket.IO uses the Redis adapter whenever `REDIS_URL` is set (docker-compose sets it), so a message, a `chatClosed` notice or a disconnect reaches clients on every instance, not only the one that handled the request. The outbox publisher is already safe to run on every instance.
+
+```bash
+$ make docker-scale-up   # docker-compose --profile scale up --build
+```
+
+This starts two instances of the built image (`api-a` on :3001, `api-b` on :3002) behind nginx on http://localhost:8080. nginx uses `ip_hash` because Socket.IO starts with HTTP long-polling, and every request of a polling session must reach the same instance. To see messages cross instances from one machine, point one client at :3001 and the other at :3002.
+
 ### Domain events
 State changes publish domain events to RabbitMQ through a transactional outbox:
 

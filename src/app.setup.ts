@@ -1,10 +1,28 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { RedisIoAdapter } from './chats/redis-io.adapter';
 
 export const API_PREFIX = 'api/v1';
 
 // Shared by main.ts and the e2e suites so tests run the production pipeline.
-export function configureApp(app: INestApplication): INestApplication {
+// Without REDIS_URL, Socket.IO keeps its in-memory, single-instance adapter.
+export async function configureApp(
+  app: INestApplication,
+): Promise<INestApplication> {
   app.setGlobalPrefix(API_PREFIX);
   app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
+
+  const config = app.get(ConfigService);
+  const redisUrl = config.get<string>('REDIS_URL');
+  if (redisUrl) {
+    const adapter = new RedisIoAdapter(
+      app,
+      redisUrl,
+      config.get<string>('SOCKET_IO_REDIS_KEY') ?? 'socket.io',
+    );
+    await adapter.connectToRedis();
+    app.useWebSocketAdapter(adapter);
+  }
+
   return app;
 }

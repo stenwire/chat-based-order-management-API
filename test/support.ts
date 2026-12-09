@@ -31,7 +31,7 @@ export async function createTestApp(): Promise<TestContext> {
     imports: [AppModule],
   }).compile();
 
-  const app = configureApp(moduleRef.createNestApplication());
+  const app = await configureApp(moduleRef.createNestApplication());
   await app.listen(0);
   const { port } = app.getHttpServer().address() as AddressInfo;
 
