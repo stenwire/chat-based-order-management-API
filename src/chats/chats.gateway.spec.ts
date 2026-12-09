@@ -138,4 +138,63 @@ describe('ChatsGateway', () => {
       expect(mockChatsService.saveMessage).not.toHaveBeenCalled();
     });
   });
+
+  describe('closeChat', () => {
+    const room = { id: 'room1', orderId: 'order1', closingSummary: 'done' };
+    let emit: jest.Mock;
+    let disconnectSockets: jest.Mock;
+
+    beforeEach(() => {
+      emit = jest.fn();
+      disconnectSockets = jest.fn();
+      gateway.server = {
+        to: jest.fn(() => ({ emit })),
+        in: jest.fn(() => ({ disconnectSockets })),
+      } as any;
+    });
+
+    it('notifies and disconnects the room when it closes', async () => {
+      mockChatsService.closeChat.mockResolvedValueOnce({
+        chatRoom: room,
+        changed: true,
+      });
+
+      await gateway.closeChat({ orderId: 'order1' }, 'admin1', 'done');
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(emit).toHaveBeenCalledWith('chatClosed', {
+        orderId: 'order1',
+        closingSummary: 'done',
+      });
+      expect(disconnectSockets).toHaveBeenCalledWith(true);
+    });
+
+    it('stays silent when the room was already closed', async () => {
+      mockChatsService.closeChat.mockResolvedValueOnce({
+        chatRoom: room,
+        changed: false,
+      });
+
+      await gateway.closeChat({ orderId: 'order1' }, 'admin1', 'again');
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(emit).not.toHaveBeenCalled();
+      expect(disconnectSockets).not.toHaveBeenCalled();
+    });
+
+    it('acks a socket close with an error for a non-admin', async () => {
+      mockChatsService.closeChat.mockRejectedValueOnce(
+        new ForbiddenException('Only the assigned admin can close this chat'),
+      );
+      const client = makeClient();
+      client.data = { user: owner, orderId: 'order1' };
+
+      const result = await gateway.handleCloseChat(client, 'done');
+
+      expect(result).toEqual({
+        success: false,
+        error: 'Only the assigned admin can close this chat',
+      });
+    });
+  });
 });

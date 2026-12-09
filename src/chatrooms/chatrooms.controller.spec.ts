@@ -3,7 +3,12 @@ import { ChatRoomsController } from './chatrooms.controller';
 import { ChatRoomsService } from './chatrooms.service';
 import { UpdateChatRoomDto } from './dto/update-chatroom.dto';
 import { ChatRoomStatus } from '@prisma/client';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { ChatsGateway } from '../chats/chats.gateway';
 import { UserRole } from '@prisma/client';
 import { OrdersModule } from '../orders/orders.module';
 
@@ -45,6 +50,8 @@ describe('ChatroomsController', () => {
     update: jest.fn(),
   };
 
+  const mockChatsGateway = { closeChat: jest.fn() };
+
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [ChatRoomsController],
@@ -53,6 +60,7 @@ describe('ChatroomsController', () => {
           provide: ChatRoomsService,
           useValue: mockChatRoomsService,
         },
+        { provide: ChatsGateway, useValue: mockChatsGateway },
       ],
       imports: [OrdersModule],
     }).compile();
@@ -104,44 +112,71 @@ describe('ChatroomsController', () => {
       status: ChatRoomStatus.CLOSED,
       closingSummary: 'Chat closed',
     };
+    const closedRoom = {
+      ...mockChatRoom,
+      status: ChatRoomStatus.CLOSED,
+      closingSummary: 'Chat closed',
+    };
 
-    it('should close a chat room successfully', async () => {
-      mockChatRoomsService.findOne.mockResolvedValueOnce(mockChatRoom);
-      mockChatRoomsService.update.mockResolvedValueOnce({
-        ...mockChatRoom,
-        status: ChatRoomStatus.CLOSED,
-        closingSummary: 'Chat closed',
+    it('closes through the shared close flow as the current admin', async () => {
+      mockChatsGateway.closeChat.mockResolvedValueOnce({
+        chatRoom: closedRoom,
+        changed: true,
       });
+      mockChatRoomsService.findOne.mockResolvedValueOnce(closedRoom);
 
-      const result = await controller.closeChatRoom('1', updateDto);
+      const result = await controller.closeChatRoom('1', updateDto, 'admin-1');
 
+      expect(mockChatsGateway.closeChat).toHaveBeenCalledWith(
+        { id: '1' },
+        'admin-1',
+        'Chat closed',
+      );
       expect(result.status).toBe(ChatRoomStatus.CLOSED);
       expect(result.closingSummary).toBe('Chat closed');
     });
 
     it('should throw BadRequestException when closing summary is missing', async () => {
       await expect(
-        controller.closeChatRoom('1', { status: ChatRoomStatus.CLOSED }),
+        controller.closeChatRoom(
+          '1',
+          { status: ChatRoomStatus.CLOSED },
+          'admin-1',
+        ),
       ).rejects.toThrow(BadRequestException);
+      expect(mockChatsGateway.closeChat).not.toHaveBeenCalled();
     });
 
-    it('should throw NotFoundException when chat room not found', async () => {
-      mockChatRoomsService.findOne.mockResolvedValueOnce(null);
-
-      await expect(controller.closeChatRoom('999', updateDto)).rejects.toThrow(
-        NotFoundException,
+    it('propagates NotFoundException when chat room not found', async () => {
+      mockChatsGateway.closeChat.mockRejectedValueOnce(
+        new NotFoundException('Chat room not found'),
       );
+
+      await expect(
+        controller.closeChatRoom('999', updateDto, 'admin-1'),
+      ).rejects.toThrow(NotFoundException);
     });
 
-    it('should throw BadRequestException when chat room is already closed', async () => {
-      mockChatRoomsService.findOne.mockResolvedValueOnce({
-        ...mockChatRoom,
-        status: ChatRoomStatus.CLOSED,
+    it('propagates ForbiddenException for an unassigned admin', async () => {
+      mockChatsGateway.closeChat.mockRejectedValueOnce(
+        new ForbiddenException('Only the assigned admin can close this chat'),
+      );
+
+      await expect(
+        controller.closeChatRoom('1', updateDto, 'admin-2'),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('returns the room unchanged when it is already closed', async () => {
+      mockChatsGateway.closeChat.mockResolvedValueOnce({
+        chatRoom: closedRoom,
+        changed: false,
       });
+      mockChatRoomsService.findOne.mockResolvedValueOnce(closedRoom);
 
-      await expect(controller.closeChatRoom('1', updateDto)).rejects.toThrow(
-        BadRequestException,
-      );
+      const result = await controller.closeChatRoom('1', updateDto, 'admin-1');
+
+      expect(result).toEqual(closedRoom);
     });
   });
 

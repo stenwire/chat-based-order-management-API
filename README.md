@@ -93,6 +93,7 @@ $ make run-e2e-test # e2e tests
 Changes from the December 2026 hardening work that existing clients must adapt to:
 
 - **WebSocket authentication.** The handshake now requires an access token in `auth.token` (or an `Authorization: Bearer` header). The `uid` query parameter is ignored. Admins can only join rooms they are assigned to.
+- **Closing a chat.** Only the admin assigned to the room can close it, over the socket (`closeChat`) or `PATCH /api/v1/chatrooms/:id/status`. Other admins get `403`. Closing over REST now also moves the order to `PROCESSING`, as the socket close always did. Closing a room that is already closed returns success and changes nothing; the REST route used to return `400`.
 
 ## Why did I use Docker and Makefile
 The combination of **Docker** and a **Makefile** is highly effective for local development because it simplifies and standardizes the development environment and workflows:

@@ -1,12 +1,18 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ChatsService } from './chats.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { NotFoundException, ForbiddenException } from '@nestjs/common';
+import {
+  ConflictException,
+  NotFoundException,
+  ForbiddenException,
+} from '@nestjs/common';
+import { ChatRoomStatus, OrderStatus } from '@prisma/client';
 
-const mockPrismaService = {
+const mockPrismaService: any = {
   chatRoom: {
     findUnique: jest.fn(),
-    update: jest.fn(),
+    findUniqueOrThrow: jest.fn(),
+    updateMany: jest.fn(),
   },
   user: {
     findUnique: jest.fn(),
@@ -15,10 +21,10 @@ const mockPrismaService = {
     create: jest.fn(),
     findMany: jest.fn(),
   },
-  $transaction: jest.fn(),
   order: {
-    update: jest.fn(),
+    updateMany: jest.fn(),
   },
+  $transaction: jest.fn((callback) => callback(mockPrismaService)),
 };
 
 describe('ChatsService', () => {
@@ -27,6 +33,9 @@ describe('ChatsService', () => {
 
   beforeEach(async () => {
     jest.clearAllMocks();
+    mockPrismaService.$transaction.mockImplementation((callback) =>
+      callback(mockPrismaService),
+    );
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         ChatsService,
@@ -48,7 +57,7 @@ describe('ChatsService', () => {
       const dbChatRoom = { id: 'room-id', orderId };
       prisma.chatRoom.findUnique.mockResolvedValueOnce(dbChatRoom);
 
-      const result = await service['getChatRoom'](orderId);
+      const result = await service['getChatRoom']({ orderId });
       expect(result).toBe(dbChatRoom);
       expect(prisma.chatRoom.findUnique).toHaveBeenCalledWith({
         where: { orderId },
@@ -59,7 +68,7 @@ describe('ChatsService', () => {
       const orderId = 'test-order';
       prisma.chatRoom.findUnique.mockResolvedValueOnce(null);
 
-      await expect(service['getChatRoom'](orderId)).rejects.toThrow(
+      await expect(service['getChatRoom']({ orderId })).rejects.toThrow(
         NotFoundException,
       );
     });
@@ -122,6 +131,115 @@ describe('ChatsService', () => {
 
       const result = await service.saveMessage(userId, orderId, content);
       expect(result).toBe(createdMessage);
+    });
+  });
+
+  describe('saveMessage on a closed room', () => {
+    it('refuses to store the message', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce({
+        id: 'room-id',
+        status: ChatRoomStatus.CLOSED,
+      });
+
+      await expect(
+        service.saveMessage('user-id', 'test-order', 'late'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.message.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('closeChat', () => {
+    const openRoom = {
+      id: 'room-id',
+      orderId: 'order-id',
+      userId: 'owner-id',
+      adminId: 'admin-id',
+      status: ChatRoomStatus.OPEN,
+      closingSummary: null,
+    };
+    const closedRoom = {
+      ...openRoom,
+      status: ChatRoomStatus.CLOSED,
+      closingSummary: 'done',
+    };
+
+    it('lets the assigned admin close the room and moves the order', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(openRoom);
+      prisma.chatRoom.updateMany.mockResolvedValueOnce({ count: 1 });
+      prisma.order.updateMany.mockResolvedValueOnce({ count: 1 });
+      prisma.chatRoom.findUniqueOrThrow.mockResolvedValueOnce(closedRoom);
+
+      const result = await service.closeChat(
+        { orderId: 'order-id' },
+        'admin-id',
+        'done',
+      );
+
+      expect(result).toEqual({ chatRoom: closedRoom, changed: true });
+      expect(prisma.chatRoom.updateMany).toHaveBeenCalledWith({
+        where: { id: 'room-id', status: ChatRoomStatus.OPEN },
+        data: { status: ChatRoomStatus.CLOSED, closingSummary: 'done' },
+      });
+      expect(prisma.order.updateMany).toHaveBeenCalledWith({
+        where: { id: 'order-id', status: OrderStatus.REVIEW },
+        data: { status: OrderStatus.PROCESSING },
+      });
+    });
+
+    it('rejects an admin who is not assigned to the room', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(openRoom);
+
+      await expect(
+        service.closeChat({ orderId: 'order-id' }, 'other-admin', 'done'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects the customer', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(openRoom);
+
+      await expect(
+        service.closeChat({ orderId: 'order-id' }, 'owner-id', 'done'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('treats a second close as a no-op success', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(closedRoom);
+
+      const result = await service.closeChat(
+        { orderId: 'order-id' },
+        'admin-id',
+        'again',
+      );
+
+      expect(result).toEqual({ chatRoom: closedRoom, changed: false });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('treats losing a concurrent close as a no-op success', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(openRoom);
+      prisma.chatRoom.updateMany.mockResolvedValueOnce({ count: 0 });
+      prisma.chatRoom.findUniqueOrThrow.mockResolvedValueOnce(closedRoom);
+
+      const result = await service.closeChat(
+        { id: 'room-id' },
+        'admin-id',
+        'done',
+      );
+
+      expect(result).toEqual({ chatRoom: closedRoom, changed: false });
+      expect(prisma.order.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('fails with 409 and rolls back if the order left REVIEW', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(openRoom);
+      prisma.chatRoom.updateMany.mockResolvedValueOnce({ count: 1 });
+      prisma.order.updateMany.mockResolvedValueOnce({ count: 0 });
+
+      await expect(
+        service.closeChat({ orderId: 'order-id' }, 'admin-id', 'done'),
+      ).rejects.toThrow(ConflictException);
     });
   });
 });

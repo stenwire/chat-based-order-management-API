@@ -7,5 +7,6 @@ import { AuthModule } from '../auth/auth.module';
 @Module({
   imports: [PrismaModule, AuthModule],
   providers: [ChatsGateway, ChatsService],
+  exports: [ChatsGateway],
 })
 export class ChatsModule {}

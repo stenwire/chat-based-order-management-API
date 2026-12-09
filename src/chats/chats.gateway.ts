@@ -7,7 +7,7 @@ import {
   MessageBody,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { ChatsService } from './chats.service';
+import { ChatRoomRef, ChatsService, CloseChatResult } from './chats.service';
 import { WsException } from '@nestjs/websockets';
 import { AccessTokenService } from '../auth/access-token.service';
 import { AuthUser } from '../auth/jwt-payload';
@@ -124,18 +124,38 @@ export class ChatsGateway implements OnGatewayConnection {
         throw new WsException('Closing summary cannot be empty');
       }
 
-      await this.chatsService.closeChat(orderId, user.id, closingSummary);
-
-      this.server.to(roomName(orderId)).emit('chatClosed', {
-        orderId,
-        closingSummary,
-      });
-
-      this.server.in(roomName(orderId)).disconnectSockets(true);
+      await this.closeChat({ orderId }, user.id, closingSummary);
 
       return { success: true };
     } catch (error) {
       return { success: false, error: error.message };
     }
+  }
+
+  // Shared by the socket event and the REST close endpoint.
+  async closeChat(
+    ref: ChatRoomRef,
+    adminId: string,
+    closingSummary: string,
+  ): Promise<CloseChatResult> {
+    const result = await this.chatsService.closeChat(
+      ref,
+      adminId,
+      closingSummary,
+    );
+
+    if (result.changed) {
+      const { orderId } = result.chatRoom;
+      this.server.to(roomName(orderId)).emit('chatClosed', {
+        orderId,
+        closingSummary: result.chatRoom.closingSummary,
+      });
+      // Deferred so the closing admin's ack is sent before its socket drops.
+      setImmediate(() =>
+        this.server.in(roomName(orderId)).disconnectSockets(true),
+      );
+    }
+
+    return result;
   }
 }

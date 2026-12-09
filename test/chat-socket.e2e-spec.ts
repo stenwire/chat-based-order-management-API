@@ -1,6 +1,8 @@
-import { UserRole } from '@prisma/client';
+import { ChatRoomStatus, OrderStatus, UserRole } from '@prisma/client';
+import * as request from 'supertest';
 import { Socket } from 'socket.io-client';
 import {
+  API,
   cleanDatabase,
   connectChat,
   createOrder,
@@ -167,6 +169,108 @@ describe('Chat socket (e2e)', () => {
         content: 'hi',
         userId: owner.id,
       });
+    });
+  });
+
+  describe('closing a chat', () => {
+    let roomId: string;
+    let closingOrderId: string;
+    let admin: TestUser;
+    let unassignedAdmin: TestUser;
+
+    const closeViaRest = (user: TestUser, closingSummary: string) =>
+      request(ctx.app.getHttpServer())
+        .patch(`${API}/chatrooms/${roomId}/status`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ closingSummary });
+
+    beforeAll(async () => {
+      closingOrderId = (await createOrder(ctx, owner)).id;
+      const room = await ctx.prisma.chatRoom.findUniqueOrThrow({
+        where: { orderId: closingOrderId },
+      });
+      roomId = room.id;
+      [admin, unassignedAdmin] =
+        room.adminId === assignedAdmin.id
+          ? [assignedAdmin, otherAdmin]
+          : [otherAdmin, assignedAdmin];
+    });
+
+    it('rejects the customer', async () => {
+      const { socket } = await connect({
+        orderId: closingOrderId,
+        token: owner.token,
+      });
+
+      const ack = await socket
+        .timeout(2000)
+        .emitWithAck('closeChat', 'I am done');
+
+      expect(ack).toEqual({
+        success: false,
+        error: 'Only the assigned admin can close this chat',
+      });
+    });
+
+    it('rejects an admin who is not assigned to the room', async () => {
+      await closeViaRest(unassignedAdmin, 'Not mine').expect(403);
+    });
+
+    it('lets the assigned admin close it and moves the order to PROCESSING', async () => {
+      const { socket: ownerSocket } = await connect({
+        orderId: closingOrderId,
+        token: owner.token,
+      });
+      const { socket: adminSocket } = await connect({
+        orderId: closingOrderId,
+        token: admin.token,
+      });
+      const notified = new Promise((resolve) =>
+        ownerSocket.once('chatClosed', resolve),
+      );
+      const ownerGone = waitForDisconnect(ownerSocket);
+
+      const ack = await adminSocket
+        .timeout(2000)
+        .emitWithAck('closeChat', 'Resolved');
+
+      expect(ack).toEqual({ success: true });
+      expect(await notified).toEqual({
+        orderId: closingOrderId,
+        closingSummary: 'Resolved',
+      });
+      await ownerGone;
+
+      const order = await ctx.prisma.order.findUniqueOrThrow({
+        where: { id: closingOrderId },
+        include: { chatRoom: true },
+      });
+      expect(order.status).toBe(OrderStatus.PROCESSING);
+      expect(order.chatRoom).toMatchObject({
+        status: ChatRoomStatus.CLOSED,
+        closingSummary: 'Resolved',
+      });
+    });
+
+    it('treats a second close as success without writing again', async () => {
+      const before = await ctx.prisma.chatRoom.findUniqueOrThrow({
+        where: { id: roomId },
+      });
+
+      const response = await closeViaRest(admin, 'Second summary').expect(200);
+
+      expect(response.body).toMatchObject({
+        status: ChatRoomStatus.CLOSED,
+        closingSummary: 'Resolved',
+      });
+      const after = await ctx.prisma.chatRoom.findUniqueOrThrow({
+        where: { id: roomId },
+      });
+      expect(after.updatedAt).toEqual(before.updatedAt);
+    });
+
+    it('still rejects other admins once the room is closed', async () => {
+      await closeViaRest(unassignedAdmin, 'Not mine').expect(403);
     });
   });
 });

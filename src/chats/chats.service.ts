@@ -1,19 +1,26 @@
 import {
   Injectable,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { ChatRoomStatus, UserRole } from '@prisma/client';
+import { ChatRoom, ChatRoomStatus, OrderStatus } from '@prisma/client';
+
+export type ChatRoomRef = { orderId: string } | { id: string };
+
+export interface CloseChatResult {
+  chatRoom: ChatRoom;
+  // false when the room was already closed and nothing was written.
+  changed: boolean;
+}
 
 @Injectable()
 export class ChatsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  private async getChatRoom(orderId: string) {
-    const chatRoom = await this.prisma.chatRoom.findUnique({
-      where: { orderId },
-    });
+  private async getChatRoom(ref: ChatRoomRef) {
+    const chatRoom = await this.prisma.chatRoom.findUnique({ where: ref });
 
     if (!chatRoom) {
       throw new NotFoundException('Chat room not found');
@@ -24,7 +31,7 @@ export class ChatsService {
 
   // Only the order's owner and the room's assigned admin may join.
   async assertCanJoin(orderId: string, userId: string): Promise<void> {
-    const chatRoom = await this.getChatRoom(orderId);
+    const chatRoom = await this.getChatRoom({ orderId });
 
     if (chatRoom.status === ChatRoomStatus.CLOSED) {
       throw new ForbiddenException('Chat room is closed');
@@ -36,7 +43,11 @@ export class ChatsService {
   }
 
   async saveMessage(userId: string, orderId: string, content: string) {
-    const chatRoom = await this.getChatRoom(orderId);
+    const chatRoom = await this.getChatRoom({ orderId });
+
+    if (chatRoom.status === ChatRoomStatus.CLOSED) {
+      throw new ForbiddenException('Chat room is closed');
+    }
 
     return this.prisma.message.create({
       data: {
@@ -56,7 +67,7 @@ export class ChatsService {
   }
 
   async getChatHistory(orderId: string) {
-    const chatRoom = await this.getChatRoom(orderId);
+    const chatRoom = await this.getChatRoom({ orderId });
 
     return this.prisma.message.findMany({
       where: { chatRoomId: chatRoom.id },
@@ -72,34 +83,49 @@ export class ChatsService {
     });
   }
 
-  async closeChat(orderId: string, adminId: string, closingSummary: string) {
-    const chatRoom = await this.getChatRoom(orderId);
+  async closeChat(
+    ref: ChatRoomRef,
+    adminId: string,
+    closingSummary: string,
+  ): Promise<CloseChatResult> {
+    const chatRoom = await this.getChatRoom(ref);
 
-    const admin = await this.prisma.user.findUnique({
-      where: { id: adminId },
-    });
-
-    if (!admin || admin.role !== UserRole.ADMIN) {
-      throw new ForbiddenException('Only admins can close chat rooms');
+    if (chatRoom.adminId !== adminId) {
+      throw new ForbiddenException(
+        'Only the assigned admin can close this chat',
+      );
     }
 
-    return this.prisma.$transaction(async (prisma) => {
-      const updatedChatRoom = await prisma.chatRoom.update({
-        where: {
-          id: chatRoom.id,
-        },
-        data: {
-          status: ChatRoomStatus.CLOSED,
-          closingSummary,
-        },
+    if (chatRoom.status === ChatRoomStatus.CLOSED) {
+      return { chatRoom, changed: false };
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const closed = await tx.chatRoom.updateMany({
+        where: { id: chatRoom.id, status: ChatRoomStatus.OPEN },
+        data: { status: ChatRoomStatus.CLOSED, closingSummary },
       });
 
-      await prisma.order.update({
-        where: { id: orderId },
-        data: { status: 'PROCESSING' },
+      const current = () =>
+        tx.chatRoom.findUniqueOrThrow({ where: { id: chatRoom.id } });
+
+      // A concurrent close won the race: same outcome as closing twice.
+      if (closed.count === 0) {
+        return { chatRoom: await current(), changed: false };
+      }
+
+      const moved = await tx.order.updateMany({
+        where: { id: chatRoom.orderId, status: OrderStatus.REVIEW },
+        data: { status: OrderStatus.PROCESSING },
       });
 
-      return updatedChatRoom;
+      if (moved.count === 0) {
+        throw new ConflictException(
+          'Order is no longer in REVIEW, so its chat cannot be closed',
+        );
+      }
+
+      return { chatRoom: await current(), changed: true };
     });
   }
 }
