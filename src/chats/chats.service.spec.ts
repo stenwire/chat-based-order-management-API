@@ -23,6 +23,8 @@ const mockPrismaService: any = {
   },
   order: {
     updateMany: jest.fn(),
+    findUnique: jest.fn(),
+    findUniqueOrThrow: jest.fn(),
   },
   $transaction: jest.fn((callback) => callback(mockPrismaService)),
 };
@@ -236,6 +238,10 @@ describe('ChatsService', () => {
       prisma.chatRoom.findUnique.mockResolvedValueOnce(openRoom);
       prisma.chatRoom.updateMany.mockResolvedValueOnce({ count: 1 });
       prisma.order.updateMany.mockResolvedValueOnce({ count: 0 });
+      prisma.order.findUnique.mockResolvedValueOnce({
+        id: 'order-id',
+        status: OrderStatus.COMPLETED,
+      });
 
       await expect(
         service.closeChat({ orderId: 'order-id' }, 'admin-id', 'done'),

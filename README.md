@@ -94,6 +94,8 @@ Changes from the December 2026 hardening work that existing clients must adapt t
 
 - **WebSocket authentication.** The handshake now requires an access token in `auth.token` (or an `Authorization: Bearer` header). The `uid` query parameter is ignored. Admins can only join rooms they are assigned to.
 - **Closing a chat.** Only the admin assigned to the room can close it, over the socket (`closeChat`) or `PATCH /api/v1/chatrooms/:id/status`. Other admins get `403`. Closing over REST now also moves the order to `PROCESSING`, as the socket close always did. Closing a room that is already closed returns success and changes nothing; the REST route used to return `400`.
+- **Order status changes.** `PATCH /api/v1/orders/:id` rejects `status` with `400`, and ignores a client-supplied `id` (as does order creation). `PATCH /api/v1/orders/:id/status` accepts only `COMPLETED`; any other value gets `400`, because `REVIEW → PROCESSING` happens only when the assigned admin closes the chat. An order that is not `PROCESSING` with a `CLOSED` chat gets `409 Conflict` (was `403`), with `currentStatus` in the body.
+- **Deleting orders.** Deleting a `REVIEW` order now works and also removes its chat room and messages; before, it always failed. Deleting an order past `REVIEW` returns `409` (was `403`).
 
 ## Why did I use Docker and Makefile
 The combination of **Docker** and a **Makefile** is highly effective for local development because it simplifies and standardizes the development environment and workflows:

@@ -1,11 +1,16 @@
 import {
   Injectable,
-  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { ChatRoom, ChatRoomStatus, OrderStatus } from '@prisma/client';
+import { applyTransition, findTransition } from '../orders/order-state';
+
+const CHAT_CLOSED_TRANSITION = findTransition(
+  OrderStatus.PROCESSING,
+  'CHAT_CLOSED',
+)!;
 
 export type ChatRoomRef = { orderId: string } | { id: string };
 
@@ -114,16 +119,7 @@ export class ChatsService {
         return { chatRoom: await current(), changed: false };
       }
 
-      const moved = await tx.order.updateMany({
-        where: { id: chatRoom.orderId, status: OrderStatus.REVIEW },
-        data: { status: OrderStatus.PROCESSING },
-      });
-
-      if (moved.count === 0) {
-        throw new ConflictException(
-          'Order is no longer in REVIEW, so its chat cannot be closed',
-        );
-      }
+      await applyTransition(tx, chatRoom.orderId, CHAT_CLOSED_TRANSITION);
 
       return { chatRoom: await current(), changed: true };
     });

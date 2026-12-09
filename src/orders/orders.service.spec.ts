@@ -3,7 +3,12 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { OrdersService } from './orders.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UserRole, OrderStatus, ChatRoomStatus } from '@prisma/client';
-import { NotFoundException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  ForbiddenException,
+} from '@nestjs/common';
 
 describe('OrdersService', () => {
   let service: OrdersService;
@@ -14,14 +19,20 @@ describe('OrdersService', () => {
       create: jest.fn(),
       findMany: jest.fn(),
       findUnique: jest.fn(),
+      findUniqueOrThrow: jest.fn(),
       update: jest.fn(),
-      delete: jest.fn(),
+      updateMany: jest.fn(),
+      deleteMany: jest.fn(),
+    },
+    message: {
+      deleteMany: jest.fn(),
     },
     user: {
       findFirst: jest.fn(),
     },
     chatRoom: {
       create: jest.fn(),
+      deleteMany: jest.fn(),
     },
     $transaction: jest.fn((callback) => callback(mockPrismaService)),
   };
@@ -189,77 +200,108 @@ describe('OrdersService', () => {
 
   describe('updateStatus', () => {
     const orderId = 'order-123';
-    const userId = 'admin-123';
 
-    it('should update status to COMPLETED when chat is closed', async () => {
-      const mockOrder = {
+    it('completes a PROCESSING order whose chat is CLOSED in one conditional write', async () => {
+      mockPrismaService.order.updateMany.mockResolvedValueOnce({ count: 1 });
+      mockPrismaService.order.findUniqueOrThrow.mockResolvedValueOnce({
         id: orderId,
-        status: OrderStatus.PROCESSING,
-        chatRoom: { status: ChatRoomStatus.CLOSED },
-      };
-      mockPrismaService.order.findUnique.mockResolvedValue(mockOrder);
-      mockPrismaService.order.update.mockResolvedValue({
-        ...mockOrder,
         status: OrderStatus.COMPLETED,
       });
 
-      const result = await service.updateStatus(
-        orderId,
-        OrderStatus.COMPLETED,
-        userId,
-      );
+      const result = await service.updateStatus(orderId, OrderStatus.COMPLETED);
 
       expect(result.status).toBe(OrderStatus.COMPLETED);
+      expect(mockPrismaService.order.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: orderId,
+          status: OrderStatus.PROCESSING,
+          chatRoom: { is: { status: ChatRoomStatus.CLOSED } },
+        },
+        data: { status: OrderStatus.COMPLETED },
+      });
     });
 
-    it('should throw ForbiddenException when updating to PROCESSING with open chat', async () => {
-      const mockOrder = {
+    it.each([OrderStatus.REVIEW, OrderStatus.PROCESSING])(
+      'rejects setting %s directly',
+      async (status) => {
+        await expect(service.updateStatus(orderId, status)).rejects.toThrow(
+          BadRequestException,
+        );
+        expect(mockPrismaService.order.updateMany).not.toHaveBeenCalled();
+      },
+    );
+
+    it('returns 409 when the order is not ready to complete', async () => {
+      mockPrismaService.order.updateMany.mockResolvedValueOnce({ count: 0 });
+      mockPrismaService.order.findUnique.mockResolvedValueOnce({
         id: orderId,
         status: OrderStatus.REVIEW,
-        chatRoom: { status: ChatRoomStatus.OPEN },
-      };
-      mockPrismaService.order.findUnique.mockResolvedValue(mockOrder);
+      });
 
       await expect(
-        service.updateStatus(orderId, OrderStatus.PROCESSING, userId),
-      ).rejects.toThrow(ForbiddenException);
+        service.updateStatus(orderId, OrderStatus.COMPLETED),
+      ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('update', () => {
+    it('never writes a status through the general update', async () => {
+      mockPrismaService.order.findUnique.mockResolvedValueOnce({
+        id: 'order-123',
+        userId: 'user-123',
+      });
+      mockPrismaService.order.update.mockResolvedValueOnce({ id: 'order-123' });
+
+      await service.update(
+        'order-123',
+        { description: 'New' },
+        'user-123',
+        UserRole.USER,
+      );
+
+      expect(mockPrismaService.order.update).toHaveBeenCalledWith({
+        where: { id: 'order-123' },
+        data: { description: 'New' },
+      });
     });
   });
 
   describe('remove', () => {
     const orderId = 'order-123';
     const userId = 'user-123';
+    const mockOrder = { id: orderId, userId, status: OrderStatus.REVIEW };
 
-    it('should delete order in REVIEW status', async () => {
-      const mockOrder = {
-        id: orderId,
-        userId,
-        status: OrderStatus.REVIEW,
-      };
-      mockPrismaService.order.findUnique
-        .mockResolvedValueOnce(mockOrder) // for access check
-        .mockResolvedValueOnce(mockOrder); // for status check
-      mockPrismaService.order.delete.mockResolvedValue(mockOrder);
+    it('deletes a REVIEW order with its chat room and messages', async () => {
+      mockPrismaService.order.findUnique.mockResolvedValueOnce(mockOrder);
+      mockPrismaService.order.deleteMany.mockResolvedValueOnce({ count: 1 });
 
-      const result = await service.remove(orderId, userId, UserRole.ADMIN);
+      const result = await service.remove(orderId, userId, UserRole.USER);
 
+      const inReview = { id: orderId, status: OrderStatus.REVIEW };
       expect(result).toEqual(mockOrder);
-      expect(mockPrismaService.order.delete).toHaveBeenCalled();
+      expect(mockPrismaService.message.deleteMany).toHaveBeenCalledWith({
+        where: { chatRoom: { is: { order: { is: inReview } } } },
+      });
+      expect(mockPrismaService.chatRoom.deleteMany).toHaveBeenCalledWith({
+        where: { order: { is: inReview } },
+      });
+      expect(mockPrismaService.order.deleteMany).toHaveBeenCalledWith({
+        where: inReview,
+      });
     });
 
-    it('should throw ForbiddenException when deleting non-REVIEW order', async () => {
-      const mockOrder = {
-        id: orderId,
-        userId,
-        status: OrderStatus.PROCESSING,
-      };
+    it('returns 409 when the order is no longer in REVIEW', async () => {
       mockPrismaService.order.findUnique
-        .mockResolvedValueOnce(mockOrder) // for access check
-        .mockResolvedValueOnce(mockOrder); // for status check
+        .mockResolvedValueOnce({ ...mockOrder, status: OrderStatus.PROCESSING })
+        .mockResolvedValueOnce({
+          ...mockOrder,
+          status: OrderStatus.PROCESSING,
+        });
+      mockPrismaService.order.deleteMany.mockResolvedValueOnce({ count: 0 });
 
       await expect(
-        service.remove(orderId, userId, UserRole.ADMIN),
-      ).rejects.toThrow(ForbiddenException);
+        service.remove(orderId, userId, UserRole.USER),
+      ).rejects.toThrow(ConflictException);
     });
   });
 });
