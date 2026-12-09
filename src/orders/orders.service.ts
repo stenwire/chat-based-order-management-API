@@ -8,19 +8,26 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
-import { Order, OrderStatus, Prisma, UserRole } from '@prisma/client';
+import {
+  ChatRoomStatus,
+  Order,
+  OrderStatus,
+  Prisma,
+  UserRole,
+} from '@prisma/client';
 import { FindOrderDto } from './dto/find-order-dto';
 import { applyTransition, findTransition } from './order-state';
+import { findLeastLoadedAdmin } from './admin-assignment';
 
 @Injectable()
 export class OrdersService {
   constructor(private readonly prisma: PrismaService) {}
 
+  // With no admins the order is still created; its room stays unassigned
+  // until an admin claims it (POST /chatrooms/:id/claim).
   async create(userId: string, createOrderDto: CreateOrderDto): Promise<Order> {
-    // Create the order and its associated chat room in a transaction
-    return this.prisma.$transaction(async (prisma) => {
-      // Create the order
-      const order = await prisma.order.create({
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.create({
         data: {
           ...(createOrderDto as Prisma.OrderUncheckedCreateInput),
           userId,
@@ -28,22 +35,12 @@ export class OrdersService {
         },
       });
 
-      // Find an available admin for the chat room
-      const admin = await prisma.user.findFirst({
-        where: { role: UserRole.ADMIN },
-      });
-
-      if (!admin) {
-        throw new ForbiddenException('No admin available to handle the order');
-      }
-
-      // Create the associated chat room
-      await prisma.chatRoom.create({
+      await tx.chatRoom.create({
         data: {
           orderId: order.id,
-          adminId: admin.id,
-          userId: userId,
-          status: 'OPEN',
+          adminId: await findLeastLoadedAdmin(tx),
+          userId,
+          status: ChatRoomStatus.OPEN,
         },
       });
 

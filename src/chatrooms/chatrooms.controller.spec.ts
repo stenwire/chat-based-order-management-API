@@ -48,6 +48,7 @@ describe('ChatroomsController', () => {
     findOne: jest.fn(),
     findByOrderId: jest.fn(),
     update: jest.fn(),
+    claim: jest.fn(),
   };
 
   const mockChatsGateway = { closeChat: jest.fn() };
@@ -177,6 +178,16 @@ describe('ChatroomsController', () => {
       const result = await controller.closeChatRoom('1', updateDto, 'admin-1');
 
       expect(result).toEqual(closedRoom);
+    });
+  });
+
+  describe('claim', () => {
+    it('claims the room for the current admin', async () => {
+      const claimed = { ...mockChatRoom, adminId: 'admin-9' };
+      mockChatRoomsService.claim.mockResolvedValueOnce(claimed);
+
+      await expect(controller.claim('1', 'admin-9')).resolves.toEqual(claimed);
+      expect(mockChatRoomsService.claim).toHaveBeenCalledWith('1', 'admin-9');
     });
   });
 

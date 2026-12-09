@@ -78,8 +78,8 @@ model ChatRoom {
   orderId    String   @unique    // One-to-one with Order
   order      Order    @relation(fields: [orderId], references: [id])
   messages   Message[]
-  adminId    String              // Admin assigned to chat
-  admin      User      @relation("AdminChatRooms", fields: [adminId], references: [id])
+  adminId    String?             // Assigned admin; null until an admin claims it
+  admin      User?     @relation("AdminChatRooms", fields: [adminId], references: [id])
   userId     String              // User who created the order
   user       User      @relation("CreatedByUser", fields: [userId], references: [id])
 

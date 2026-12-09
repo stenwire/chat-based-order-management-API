@@ -79,6 +79,9 @@ Any failure (invalid payload, rate limit, no access) is acked as `{ success: fal
 
 To try it in a browser, open `chat.html` from the root directory, paste an access token and an order ID, and connect. Open it again in an incognito window with the other account's token to chat between the two.
 
+### Admin assignment
+Each new order's chat room goes to the admin with the fewest `OPEN` rooms; ties go to the smallest admin ID. If no admin exists, the order is still created and its room has `adminId: null`. An admin takes an unassigned room with `POST /api/v1/chatrooms/:id/claim`. Claiming a room you already hold is a no-op, and a room held by another admin returns `409`.
+
 ### Screenshot of HTML file:
 <p align="center">
   <a href="http://nestjs.com/" target="blank"><img src="https://pixhive.s3.us-east-2.amazonaws.com/images/Screenshot%202024-12-31%20202151.png" width=auto alt="Scrennshot of web page" /></a>
@@ -104,6 +107,7 @@ Changes from the December 2026 hardening work that existing clients must adapt t
 - **Order status changes.** `PATCH /api/v1/orders/:id` rejects `status` with `400`, and ignores a client-supplied `id` (as does order creation). `PATCH /api/v1/orders/:id/status` accepts only `COMPLETED`; any other value gets `400`, because `REVIEW → PROCESSING` happens only when the assigned admin closes the chat. An order that is not `PROCESSING` with a `CLOSED` chat gets `409 Conflict` (was `403`), with `currentStatus` in the body.
 - **Deleting orders.** Deleting a `REVIEW` order now works and also removes its chat room and messages; before, it always failed. Deleting an order past `REVIEW` returns `409` (was `403`).
 - **Socket payloads.** `message` now takes `{ content }` and `closeChat` takes `{ closingSummary }` instead of a bare string. Failures are always acked as `{ success: false, error }`, and unexpected server errors are reported as `Internal server error` instead of the raw error text.
+- **Unassigned rooms.** `chatRoom.adminId` can now be `null`, when no admin existed at order creation. Order creation no longer fails with `403` when there are no admins.
 
 ## Why did I use Docker and Makefile
 The combination of **Docker** and a **Makefile** is highly effective for local development because it simplifies and standardizes the development environment and workflows:

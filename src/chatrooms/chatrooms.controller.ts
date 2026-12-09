@@ -1,6 +1,8 @@
 import {
   Controller,
   Get,
+  Post,
+  HttpCode,
   Body,
   Patch,
   Param,
@@ -106,6 +108,29 @@ export class ChatRoomsController {
     );
 
     return this.chatRoomsService.findOne(id);
+  }
+
+  @Post(':id/claim')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({
+    summary: 'Assign an unassigned chat room to yourself (ADMIN only)',
+  })
+  @ApiResponse({
+    status: HttpStatus.OK,
+    description: 'Claimed, or already yours',
+    type: ChatRoomResponseDto,
+  })
+  @ApiResponse({
+    status: HttpStatus.CONFLICT,
+    description: 'Assigned to another admin, or closed',
+  })
+  @ApiResponse({
+    status: HttpStatus.NOT_FOUND,
+    description: 'Chat room not found',
+  })
+  async claim(@Param('id') id: string, @GetCurrentUser('id') adminId: string) {
+    return this.chatRoomsService.claim(id, adminId);
   }
 
   @Get('order/:orderId')

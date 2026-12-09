@@ -1,7 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ChatRoomsService } from './chatrooms.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { ChatRoomStatus, UserRole } from '@prisma/client';
 import { OrdersModule } from '../orders/orders.module';
 
@@ -15,6 +19,7 @@ describe('ChatroomsService', () => {
       findMany: jest.fn(),
       findUnique: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
     },
   };
 
@@ -159,6 +164,61 @@ describe('ChatroomsService', () => {
         data: updateChatRoomDto,
         include: expect.any(Object),
       });
+    });
+  });
+
+  describe('claim', () => {
+    const unassigned = { ...mockChatRoom, adminId: null };
+
+    beforeEach(() => jest.clearAllMocks());
+
+    it('assigns an unassigned open room to the claiming admin', async () => {
+      mockPrismaService.chatRoom.updateMany.mockResolvedValueOnce({ count: 1 });
+      mockPrismaService.chatRoom.findUnique.mockResolvedValueOnce({
+        ...unassigned,
+        adminId: 'admin-1',
+      });
+
+      const result = await service.claim('1', 'admin-1');
+
+      expect(result.adminId).toBe('admin-1');
+      expect(mockPrismaService.chatRoom.updateMany).toHaveBeenCalledWith({
+        where: { id: '1', adminId: null, status: ChatRoomStatus.OPEN },
+        data: { adminId: 'admin-1' },
+      });
+    });
+
+    it('is a no-op success when the room is already yours', async () => {
+      mockPrismaService.chatRoom.updateMany.mockResolvedValueOnce({ count: 0 });
+      mockPrismaService.chatRoom.findUnique.mockResolvedValueOnce({
+        ...unassigned,
+        adminId: 'admin-1',
+      });
+
+      await expect(service.claim('1', 'admin-1')).resolves.toMatchObject({
+        adminId: 'admin-1',
+      });
+    });
+
+    it('returns 409 when another admin holds the room', async () => {
+      mockPrismaService.chatRoom.updateMany.mockResolvedValueOnce({ count: 0 });
+      mockPrismaService.chatRoom.findUnique.mockResolvedValueOnce({
+        ...unassigned,
+        adminId: 'admin-2',
+      });
+
+      await expect(service.claim('1', 'admin-1')).rejects.toThrow(
+        ConflictException,
+      );
+    });
+
+    it('returns 404 for an unknown room', async () => {
+      mockPrismaService.chatRoom.updateMany.mockResolvedValueOnce({ count: 0 });
+      mockPrismaService.chatRoom.findUnique.mockResolvedValueOnce(null);
+
+      await expect(service.claim('missing', 'admin-1')).rejects.toThrow(
+        NotFoundException,
+      );
     });
   });
 });

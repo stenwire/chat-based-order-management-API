@@ -1,4 +1,9 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateChatRoomDto } from './dto/create-chatroom.dto';
 import { UpdateChatRoomDto } from './dto/update-chatroom.dto';
@@ -171,5 +176,29 @@ export class ChatRoomsService {
         },
       },
     });
+  }
+
+  // Conditional write so two admins claiming at once cannot both win.
+  async claim(id: string, adminId: string): Promise<ChatRoom> {
+    const { count } = await this.prisma.chatRoom.updateMany({
+      where: { id, adminId: null, status: ChatRoomStatus.OPEN },
+      data: { adminId },
+    });
+
+    const chatRoom = await this.findOne(id);
+
+    if (!chatRoom) {
+      throw new NotFoundException(`Chat room with ID ${id} not found`);
+    }
+
+    if (count === 0 && chatRoom.adminId !== adminId) {
+      throw new ConflictException(
+        chatRoom.adminId
+          ? 'Chat room is already assigned to another admin'
+          : 'Chat room is closed',
+      );
+    }
+
+    return chatRoom;
   }
 }

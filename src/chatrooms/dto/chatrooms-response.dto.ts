@@ -23,8 +23,12 @@ export class ChatRoomResponseDto {
   @ApiProperty({ example: 'order123' })
   orderId: string;
 
-  @ApiProperty({ example: 'admin123' })
-  adminId: string;
+  @ApiProperty({
+    example: 'admin123',
+    nullable: true,
+    description: 'Null until an admin claims the room',
+  })
+  adminId: string | null;
 
   @ApiProperty({ example: 'user123' })
   userId: string;

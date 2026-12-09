@@ -28,7 +28,7 @@ describe('OrdersService', () => {
       deleteMany: jest.fn(),
     },
     user: {
-      findFirst: jest.fn(),
+      findMany: jest.fn(),
     },
     chatRoom: {
       create: jest.fn(),
@@ -66,45 +66,51 @@ describe('OrdersService', () => {
     const userId = 'user-123';
     const adminId = 'admin-123';
 
-    it('should successfully create an order with chat room', async () => {
-      const expectedOrder = {
-        id: 'order-123',
-        ...createOrderDto,
-        userId,
-        status: OrderStatus.REVIEW,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      };
+    const expectedOrder = {
+      id: 'order-123',
+      ...createOrderDto,
+      userId,
+      status: OrderStatus.REVIEW,
+    };
 
-      mockPrismaService.order.create.mockResolvedValue(expectedOrder);
-      mockPrismaService.user.findFirst.mockResolvedValue({ id: adminId });
-      mockPrismaService.chatRoom.create.mockResolvedValue({
-        id: 'chat-123',
-        orderId: expectedOrder.id,
-        adminId,
-        userId,
-        status: ChatRoomStatus.OPEN,
-      });
+    it('assigns the chat room to the least-loaded admin', async () => {
+      mockPrismaService.order.create.mockResolvedValueOnce(expectedOrder);
+      mockPrismaService.user.findMany.mockResolvedValueOnce([
+        { id: 'busy-admin', _count: { chatRooms: 4 } },
+        { id: adminId, _count: { chatRooms: 1 } },
+      ]);
 
       const result = await service.create(userId, createOrderDto);
 
       expect(result).toEqual(expectedOrder);
       expect(mockPrismaService.order.create).toHaveBeenCalledWith({
+        data: { ...createOrderDto, userId, status: OrderStatus.REVIEW },
+      });
+      expect(mockPrismaService.chatRoom.create).toHaveBeenCalledWith({
         data: {
-          ...createOrderDto,
+          orderId: 'order-123',
+          adminId,
           userId,
-          status: OrderStatus.REVIEW,
+          status: ChatRoomStatus.OPEN,
         },
       });
-      expect(mockPrismaService.chatRoom.create).toHaveBeenCalled();
     });
 
-    it('should throw ForbiddenException when no admin is available', async () => {
-      mockPrismaService.user.findFirst.mockResolvedValue(null);
+    it('still creates the order with an unassigned room when no admin exists', async () => {
+      mockPrismaService.order.create.mockResolvedValueOnce(expectedOrder);
+      mockPrismaService.user.findMany.mockResolvedValueOnce([]);
 
-      await expect(service.create(userId, createOrderDto)).rejects.toThrow(
-        ForbiddenException,
-      );
+      const result = await service.create(userId, createOrderDto);
+
+      expect(result).toEqual(expectedOrder);
+      expect(mockPrismaService.chatRoom.create).toHaveBeenCalledWith({
+        data: {
+          orderId: 'order-123',
+          adminId: null,
+          userId,
+          status: ChatRoomStatus.OPEN,
+        },
+      });
     });
   });
 
