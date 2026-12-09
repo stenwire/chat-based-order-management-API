@@ -164,7 +164,7 @@
             
             if (!content) return;
 
-            socket.emit('message', content, (response) => {
+            socket.emit('message', { content }, (response) => {
                 if (!response.success) {
                     console.error('Failed to send message:', response.error);
                     alert('Failed to send message: ' + response.error);
@@ -181,7 +181,7 @@
             
             if (!summary) return;
 
-            socket.emit('closeChat', summary, (response) => {
+            socket.emit('closeChat', { closingSummary: summary }, (response) => {
                 if (!response.success) {
                     console.error('Failed to close chat:', response.error);
                     alert('Failed to close chat: ' + response.error);

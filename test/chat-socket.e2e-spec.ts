@@ -162,13 +162,91 @@ describe('Chat socket (e2e)', () => {
       const received = new Promise<any>((resolve) =>
         adminSocket.once('message', resolve),
       );
-      const ack = await ownerSocket.timeout(2000).emitWithAck('message', 'hi');
+      const ack = await ownerSocket
+        .timeout(2000)
+        .emitWithAck('message', { content: 'hi' });
 
       expect(ack.success).toBe(true);
       expect(await received).toMatchObject({
         content: 'hi',
         userId: owner.id,
       });
+    });
+  });
+
+  describe('message input', () => {
+    const send = (socket: Socket, payload: unknown) =>
+      socket.timeout(2000).emitWithAck('message', payload);
+
+    const messageCount = () =>
+      ctx.prisma.message.count({ where: { chatRoom: { orderId } } });
+
+    const joinAsOwner = async () =>
+      (await connect({ orderId, token: owner.token })).socket;
+
+    it.each([
+      ['empty', { content: '' }, 'content cannot be empty'],
+      ['whitespace-only', { content: '   ' }, 'content cannot be empty'],
+      [
+        'oversized',
+        { content: 'a'.repeat(2001) },
+        'content must be shorter than or equal to 2000 characters',
+      ],
+      ['a bare string (old protocol)', 'hello', 'content cannot be empty'],
+    ])('rejects %s content without saving it', async (_, payload, error) => {
+      const socket = await joinAsOwner();
+      const before = await messageCount();
+
+      const ack = await send(socket, payload);
+
+      expect(ack.success).toBe(false);
+      expect(ack.error).toContain(error);
+      expect(await messageCount()).toBe(before);
+    });
+
+    it('stores trimmed content and acks with the stored message', async () => {
+      const socket = await joinAsOwner();
+
+      const ack = await send(socket, { content: '  padded  ' });
+
+      expect(ack).toMatchObject({
+        success: true,
+        message: { content: 'padded', userId: owner.id },
+      });
+    });
+
+    it('rate-limits a socket to 10 messages per 10 seconds', async () => {
+      const socket = await joinAsOwner();
+      const before = await messageCount();
+
+      const acks = await Promise.all(
+        Array.from({ length: 12 }, (_, i) =>
+          send(socket, { content: `#${i}` }),
+        ),
+      );
+
+      const rejected = acks.filter((ack) => !ack.success);
+      expect(acks.filter((ack) => ack.success)).toHaveLength(10);
+      expect(rejected).toHaveLength(2);
+      rejected.forEach((ack) =>
+        expect(ack.error).toContain('Rate limit exceeded'),
+      );
+      expect(await messageCount()).toBe(before + 10);
+    });
+
+    it('rejects an oversized closing summary and keeps the room open', async () => {
+      const { socket } = await connect({ orderId, token: assignedAdmin.token });
+
+      const ack = await socket
+        .timeout(2000)
+        .emitWithAck('closeChat', { closingSummary: 'a'.repeat(1001) });
+
+      expect(ack.success).toBe(false);
+      expect(ack.error).toContain('1000 characters');
+      const room = await ctx.prisma.chatRoom.findUniqueOrThrow({
+        where: { orderId },
+      });
+      expect(room.status).toBe(ChatRoomStatus.OPEN);
     });
   });
 
@@ -204,7 +282,7 @@ describe('Chat socket (e2e)', () => {
 
       const ack = await socket
         .timeout(2000)
-        .emitWithAck('closeChat', 'I am done');
+        .emitWithAck('closeChat', { closingSummary: 'I am done' });
 
       expect(ack).toEqual({
         success: false,
@@ -232,7 +310,7 @@ describe('Chat socket (e2e)', () => {
 
       const ack = await adminSocket
         .timeout(2000)
-        .emitWithAck('closeChat', 'Resolved');
+        .emitWithAck('closeChat', { closingSummary: '  Resolved  ' });
 
       expect(ack).toEqual({ success: true });
       expect(await notified).toEqual({

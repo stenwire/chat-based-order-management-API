@@ -70,6 +70,13 @@ const socket = io('http://localhost:3000', {
 
 Only the order's owner and the room's assigned admin can join. A missing, invalid or expired token, or any other user, receives an `error` event and is disconnected.
 
+| Client event | Payload | Ack |
+| --- | --- | --- |
+| `message` | `{ content }`, trimmed, 1 to 2,000 characters | `{ success: true, message }` |
+| `closeChat` | `{ closingSummary }`, trimmed, 1 to 1,000 characters (assigned admin only) | `{ success: true }` |
+
+Any failure (invalid payload, rate limit, no access) is acked as `{ success: false, error }`. Each socket may send at most 10 messages per 10 seconds. The server emits `chatHistory` on join, `message` for each new message, and `chatClosed` before disconnecting everyone when the chat closes.
+
 To try it in a browser, open `chat.html` from the root directory, paste an access token and an order ID, and connect. Open it again in an incognito window with the other account's token to chat between the two.
 
 ### Screenshot of HTML file:
@@ -96,6 +103,7 @@ Changes from the December 2026 hardening work that existing clients must adapt t
 - **Closing a chat.** Only the admin assigned to the room can close it, over the socket (`closeChat`) or `PATCH /api/v1/chatrooms/:id/status`. Other admins get `403`. Closing over REST now also moves the order to `PROCESSING`, as the socket close always did. Closing a room that is already closed returns success and changes nothing; the REST route used to return `400`.
 - **Order status changes.** `PATCH /api/v1/orders/:id` rejects `status` with `400`, and ignores a client-supplied `id` (as does order creation). `PATCH /api/v1/orders/:id/status` accepts only `COMPLETED`; any other value gets `400`, because `REVIEW → PROCESSING` happens only when the assigned admin closes the chat. An order that is not `PROCESSING` with a `CLOSED` chat gets `409 Conflict` (was `403`), with `currentStatus` in the body.
 - **Deleting orders.** Deleting a `REVIEW` order now works and also removes its chat room and messages; before, it always failed. Deleting an order past `REVIEW` returns `409` (was `403`).
+- **Socket payloads.** `message` now takes `{ content }` and `closeChat` takes `{ closingSummary }` instead of a bare string. Failures are always acked as `{ success: false, error }`, and unexpected server errors are reported as `Internal server error` instead of the raw error text.
 
 ## Why did I use Docker and Makefile
 The combination of **Docker** and a **Makefile** is highly effective for local development because it simplifies and standardizes the development environment and workflows:

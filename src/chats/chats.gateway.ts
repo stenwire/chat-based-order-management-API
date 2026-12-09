@@ -6,18 +6,27 @@ import {
   ConnectedSocket,
   MessageBody,
 } from '@nestjs/websockets';
+import { UseFilters, UsePipes, ValidationPipe } from '@nestjs/common';
 import { Server, Socket } from 'socket.io';
 import { ChatRoomRef, ChatsService, CloseChatResult } from './chats.service';
 import { WsException } from '@nestjs/websockets';
 import { AccessTokenService } from '../auth/access-token.service';
 import { AuthUser } from '../auth/jwt-payload';
+import { SendMessageDto } from './dto/send-message.dto';
+import { CloseChatDto } from './dto/close-chat.dto';
+import { SlidingWindowRateLimiter } from './rate-limiter';
+import { WsAckExceptionFilter } from './ws-ack-exception.filter';
 
 interface ChatSession {
   user: AuthUser;
   orderId: string;
 }
 
-type ChatSocket = Socket & { data: Partial<ChatSession> };
+type ChatSocket = Socket & {
+  data: Partial<ChatSession> & { messageTimes?: number[] };
+};
+
+export const MESSAGE_RATE_LIMIT = { limit: 10, windowMs: 10_000 };
 
 const roomName = (orderId: string) => `room:${orderId}`;
 
@@ -39,9 +48,16 @@ export function extractHandshakeToken(client: Socket): string | undefined {
   path: '/api/v1/chat',
   cors: true,
 })
+@UseFilters(new WsAckExceptionFilter())
+@UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
 export class ChatsGateway implements OnGatewayConnection {
   @WebSocketServer()
   server: Server;
+
+  private readonly messageLimiter = new SlidingWindowRateLimiter(
+    MESSAGE_RATE_LIMIT.limit,
+    MESSAGE_RATE_LIMIT.windowMs,
+  );
 
   constructor(
     private readonly chatsService: ChatsService,
@@ -86,50 +102,42 @@ export class ChatsGateway implements OnGatewayConnection {
     return { user, orderId };
   }
 
+  // Errors from the pipe or the handler are acked by WsAckExceptionFilter.
   @SubscribeMessage('message')
   async handleMessage(
     @ConnectedSocket() client: ChatSocket,
-    @MessageBody() content: string,
+    @MessageBody() { content }: SendMessageDto,
   ) {
-    try {
-      const { user, orderId } = this.session(client);
+    const { user, orderId } = this.session(client);
 
-      if (!content?.trim()) {
-        throw new WsException('Message content cannot be empty');
-      }
-
-      const message = await this.chatsService.saveMessage(
-        user.id,
-        orderId,
-        content,
+    client.data.messageTimes ??= [];
+    if (!this.messageLimiter.tryConsume(client.data.messageTimes)) {
+      throw new WsException(
+        `Rate limit exceeded: at most ${MESSAGE_RATE_LIMIT.limit} messages per ${MESSAGE_RATE_LIMIT.windowMs / 1000} seconds`,
       );
-
-      this.server.to(roomName(orderId)).emit('message', message);
-
-      return { success: true };
-    } catch (error) {
-      return { success: false, error: error.message };
     }
+
+    const message = await this.chatsService.saveMessage(
+      user.id,
+      orderId,
+      content,
+    );
+
+    this.server.to(roomName(orderId)).emit('message', message);
+
+    return { success: true, message };
   }
 
   @SubscribeMessage('closeChat')
   async handleCloseChat(
     @ConnectedSocket() client: ChatSocket,
-    @MessageBody() closingSummary: string,
+    @MessageBody() { closingSummary }: CloseChatDto,
   ) {
-    try {
-      const { user, orderId } = this.session(client);
+    const { user, orderId } = this.session(client);
 
-      if (!closingSummary?.trim()) {
-        throw new WsException('Closing summary cannot be empty');
-      }
+    await this.closeChat({ orderId }, user.id, closingSummary);
 
-      await this.closeChat({ orderId }, user.id, closingSummary);
-
-      return { success: true };
-    } catch (error) {
-      return { success: false, error: error.message };
-    }
+    return { success: true };
   }
 
   // Shared by the socket event and the REST close endpoint.

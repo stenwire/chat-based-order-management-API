@@ -1,7 +1,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
-import { ChatsGateway, extractHandshakeToken } from './chats.gateway';
+import { WsException } from '@nestjs/websockets';
+import {
+  ChatsGateway,
+  extractHandshakeToken,
+  MESSAGE_RATE_LIMIT,
+} from './chats.gateway';
 import { ChatsService } from './chats.service';
 import { AccessTokenService } from '../auth/access-token.service';
 
@@ -131,11 +136,51 @@ describe('ChatsGateway', () => {
   });
 
   describe('handleMessage', () => {
-    it('refuses messages before the handshake check completes', async () => {
-      const result = await gateway.handleMessage(makeClient(), 'hello');
+    const joined = () => {
+      const client = makeClient();
+      client.data = { user: owner, orderId: 'order1' };
+      return client;
+    };
 
-      expect(result).toEqual({ success: false, error: 'Not authenticated' });
+    beforeEach(() => {
+      gateway.server = { to: jest.fn(() => ({ emit: jest.fn() })) } as any;
+      mockChatsService.saveMessage.mockImplementation(
+        async (userId, orderId, content) => ({ id: 'm', userId, content }),
+      );
+    });
+
+    it('refuses messages before the handshake check completes', async () => {
+      await expect(
+        gateway.handleMessage(makeClient(), { content: 'hello' }),
+      ).rejects.toThrow(new WsException('Not authenticated'));
       expect(mockChatsService.saveMessage).not.toHaveBeenCalled();
+    });
+
+    it('saves and acks with the stored message', async () => {
+      const result = await gateway.handleMessage(joined(), { content: 'hi' });
+
+      expect(result).toEqual({
+        success: true,
+        message: { id: 'm', userId: 'user1', content: 'hi' },
+      });
+    });
+
+    it('rate-limits each socket without saving the excess', async () => {
+      const client = joined();
+      for (let i = 0; i < MESSAGE_RATE_LIMIT.limit; i++) {
+        await gateway.handleMessage(client, { content: `m${i}` });
+      }
+
+      await expect(
+        gateway.handleMessage(client, { content: 'one too many' }),
+      ).rejects.toThrow(/Rate limit exceeded/);
+      expect(mockChatsService.saveMessage).toHaveBeenCalledTimes(
+        MESSAGE_RATE_LIMIT.limit,
+      );
+
+      await expect(
+        gateway.handleMessage(joined(), { content: 'other socket' }),
+      ).resolves.toMatchObject({ success: true });
     });
   });
 
@@ -182,19 +227,16 @@ describe('ChatsGateway', () => {
       expect(disconnectSockets).not.toHaveBeenCalled();
     });
 
-    it('acks a socket close with an error for a non-admin', async () => {
+    it('propagates a non-admin close to the ack filter', async () => {
       mockChatsService.closeChat.mockRejectedValueOnce(
         new ForbiddenException('Only the assigned admin can close this chat'),
       );
       const client = makeClient();
       client.data = { user: owner, orderId: 'order1' };
 
-      const result = await gateway.handleCloseChat(client, 'done');
-
-      expect(result).toEqual({
-        success: false,
-        error: 'Only the assigned admin can close this chat',
-      });
+      await expect(
+        gateway.handleCloseChat(client, { closingSummary: 'done' }),
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 });
