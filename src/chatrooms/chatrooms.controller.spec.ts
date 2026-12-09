@@ -9,6 +9,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ChatsGateway } from '../chats/chats.gateway';
+import { ChatsService } from '../chats/chats.service';
 import { UserRole } from '@prisma/client';
 import { OrdersModule } from '../orders/orders.module';
 
@@ -52,6 +53,7 @@ describe('ChatroomsController', () => {
   };
 
   const mockChatsGateway = { closeChat: jest.fn() };
+  const mockChatsService = { getHistoryPageFor: jest.fn() };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -62,6 +64,7 @@ describe('ChatroomsController', () => {
           useValue: mockChatRoomsService,
         },
         { provide: ChatsGateway, useValue: mockChatsGateway },
+        { provide: ChatsService, useValue: mockChatsService },
       ],
       imports: [OrdersModule],
     }).compile();
@@ -188,6 +191,23 @@ describe('ChatroomsController', () => {
 
       await expect(controller.claim('1', 'admin-9')).resolves.toEqual(claimed);
       expect(mockChatRoomsService.claim).toHaveBeenCalledWith('1', 'admin-9');
+    });
+  });
+
+  describe('messages', () => {
+    it('pages messages for the current user', async () => {
+      const page = { messages: [], hasMore: false, nextBefore: null };
+      const user = { id: 'u1', role: UserRole.USER };
+      mockChatsService.getHistoryPageFor.mockResolvedValueOnce(page);
+
+      await expect(
+        controller.messages('room-1', { limit: 10 }, user),
+      ).resolves.toBe(page);
+      expect(mockChatsService.getHistoryPageFor).toHaveBeenCalledWith(
+        user,
+        'room-1',
+        { limit: 10 },
+      );
     });
   });
 

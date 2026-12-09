@@ -1,5 +1,6 @@
 import { ChatRoomStatus, OrderStatus, UserRole } from '@prisma/client';
 import * as request from 'supertest';
+import { randomUUID } from 'crypto';
 import { Socket } from 'socket.io-client';
 import {
   API,
@@ -162,9 +163,10 @@ describe('Chat socket (e2e)', () => {
       const received = new Promise<any>((resolve) =>
         adminSocket.once('message', resolve),
       );
-      const ack = await ownerSocket
-        .timeout(2000)
-        .emitWithAck('message', { content: 'hi' });
+      const ack = await ownerSocket.timeout(2000).emitWithAck('message', {
+        content: 'hi',
+        clientMessageId: randomUUID(),
+      });
 
       expect(ack.success).toBe(true);
       expect(await received).toMatchObject({
@@ -176,7 +178,14 @@ describe('Chat socket (e2e)', () => {
 
   describe('message input', () => {
     const send = (socket: Socket, payload: unknown) =>
-      socket.timeout(2000).emitWithAck('message', payload);
+      socket
+        .timeout(2000)
+        .emitWithAck(
+          'message',
+          typeof payload === 'object'
+            ? { clientMessageId: randomUUID(), ...payload }
+            : payload,
+        );
 
     const messageCount = () =>
       ctx.prisma.message.count({ where: { chatRoom: { orderId } } });
@@ -193,7 +202,12 @@ describe('Chat socket (e2e)', () => {
         'content must be shorter than or equal to 2000 characters',
       ],
       ['a bare string (old protocol)', 'hello', 'content cannot be empty'],
-    ])('rejects %s content without saving it', async (_, payload, error) => {
+      [
+        'a message without clientMessageId',
+        { content: 'hi', clientMessageId: undefined },
+        'clientMessageId must be',
+      ],
+    ])('rejects %s without saving it', async (_, payload, error) => {
       const socket = await joinAsOwner();
       const before = await messageCount();
 

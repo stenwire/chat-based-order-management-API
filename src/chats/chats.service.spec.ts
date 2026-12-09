@@ -2,11 +2,12 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ChatsService } from './chats.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  BadRequestException,
   ConflictException,
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
-import { ChatRoomStatus, OrderStatus } from '@prisma/client';
+import { ChatRoomStatus, OrderStatus, Prisma, UserRole } from '@prisma/client';
 
 const mockPrismaService: any = {
   chatRoom: {
@@ -20,6 +21,8 @@ const mockPrismaService: any = {
   message: {
     create: jest.fn(),
     findMany: jest.fn(),
+    findUnique: jest.fn(),
+    findFirst: jest.fn(),
   },
   order: {
     updateMany: jest.fn(),
@@ -128,31 +131,165 @@ describe('ChatsService', () => {
   });
 
   describe('saveMessage', () => {
-    it('should create a message in the chat room', async () => {
-      const orderId = 'test-order';
-      const userId = 'user-id';
-      const content = 'Hello World';
-      const chatRoom = { id: 'room-id', orderId };
-      const createdMessage = { id: 'message-id', content };
-      prisma.chatRoom.findUnique.mockResolvedValueOnce(chatRoom);
-      prisma.message.create.mockResolvedValueOnce(createdMessage);
+    const room = { id: 'room-id', status: ChatRoomStatus.OPEN };
+    const include = { user: { select: { id: true, name: true } } };
+    const duplicateKey = () =>
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: 'P2002',
+        clientVersion: 'test',
+      });
 
-      const result = await service.saveMessage(userId, orderId, content);
-      expect(result).toBe(createdMessage);
+    it('stores a new message', async () => {
+      const created = { id: 'm1', userId: 'user-id', content: 'Hello' };
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(room);
+      prisma.message.create.mockResolvedValueOnce(created);
+
+      await expect(
+        service.saveMessage('user-id', 'test-order', 'Hello', 'c-1'),
+      ).resolves.toEqual({ message: created, created: true });
+      expect(prisma.message.create).toHaveBeenCalledWith({
+        data: {
+          content: 'Hello',
+          userId: 'user-id',
+          chatRoomId: 'room-id',
+          clientMessageId: 'c-1',
+        },
+        include,
+      });
     });
-  });
 
-  describe('saveMessage on a closed room', () => {
-    it('refuses to store the message', async () => {
+    it('returns the stored message when the same sender resends', async () => {
+      const stored = { id: 'm1', userId: 'user-id', content: 'Hello' };
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(room);
+      prisma.message.create.mockRejectedValueOnce(duplicateKey());
+      prisma.message.findUnique.mockResolvedValueOnce(stored);
+
+      await expect(
+        service.saveMessage('user-id', 'test-order', 'Hello again', 'c-1'),
+      ).resolves.toEqual({ message: stored, created: false });
+      expect(prisma.message.findUnique).toHaveBeenCalledWith({
+        where: {
+          chatRoomId_clientMessageId: {
+            chatRoomId: 'room-id',
+            clientMessageId: 'c-1',
+          },
+        },
+        include,
+      });
+    });
+
+    it('refuses an ID already used by another sender in the room', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(room);
+      prisma.message.create.mockRejectedValueOnce(duplicateKey());
+      prisma.message.findUnique.mockResolvedValueOnce({
+        id: 'm1',
+        userId: 'someone-else',
+      });
+
+      await expect(
+        service.saveMessage('user-id', 'test-order', 'Hi', 'c-1'),
+      ).rejects.toThrow(ConflictException);
+    });
+
+    it('rethrows other database errors', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(room);
+      prisma.message.create.mockRejectedValueOnce(new Error('db down'));
+
+      await expect(
+        service.saveMessage('user-id', 'test-order', 'Hi', 'c-1'),
+      ).rejects.toThrow('db down');
+      expect(prisma.message.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('refuses to store a message in a closed room', async () => {
       prisma.chatRoom.findUnique.mockResolvedValueOnce({
-        id: 'room-id',
+        ...room,
         status: ChatRoomStatus.CLOSED,
       });
 
       await expect(
-        service.saveMessage('user-id', 'test-order', 'late'),
+        service.saveMessage('user-id', 'test-order', 'late', 'c-2'),
       ).rejects.toThrow(ForbiddenException);
       expect(prisma.message.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getHistoryPage', () => {
+    const room = { id: 'room-id', userId: 'owner-id' };
+    const msg = (id: string) => ({ id, createdAt: new Date(0) });
+
+    it('returns the newest page oldest first, with a cursor when there is more', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(room);
+      prisma.message.findMany.mockResolvedValueOnce([
+        msg('m3'),
+        msg('m2'),
+        msg('m1'),
+      ]);
+
+      const page = await service.getHistoryPage(
+        { orderId: 'order-id' },
+        { limit: 2 },
+      );
+
+      expect(page).toEqual({
+        messages: [msg('m2'), msg('m3')],
+        hasMore: true,
+        nextBefore: 'm2',
+      });
+      expect(prisma.message.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { chatRoomId: 'room-id' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          take: 3,
+        }),
+      );
+    });
+
+    it('pages strictly before the cursor message', async () => {
+      const cursor = { id: 'm5', createdAt: new Date(5000) };
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(room);
+      prisma.message.findFirst.mockResolvedValueOnce(cursor);
+      prisma.message.findMany.mockResolvedValueOnce([msg('m1')]);
+
+      const page = await service.getHistoryPage(
+        { orderId: 'order-id' },
+        { before: 'm5' },
+      );
+
+      expect(page).toEqual({
+        messages: [msg('m1')],
+        hasMore: false,
+        nextBefore: null,
+      });
+      expect(prisma.message.findMany.mock.calls[0][0].where).toEqual({
+        chatRoomId: 'room-id',
+        OR: [
+          { createdAt: { lt: cursor.createdAt } },
+          { createdAt: cursor.createdAt, id: { lt: 'm5' } },
+        ],
+      });
+    });
+
+    it('rejects a cursor from another room', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(room);
+      prisma.message.findFirst.mockResolvedValueOnce(null);
+
+      await expect(
+        service.getHistoryPage({ orderId: 'order-id' }, { before: 'other' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('limits REST access to the owner and admins', async () => {
+      prisma.chatRoom.findUnique.mockResolvedValueOnce(room);
+
+      await expect(
+        service.getHistoryPageFor(
+          { id: 'stranger', role: UserRole.USER },
+          'room-id',
+          {},
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.message.findMany).not.toHaveBeenCalled();
     });
   });
 

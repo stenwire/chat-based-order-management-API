@@ -14,6 +14,7 @@ import { AccessTokenService } from '../auth/access-token.service';
 import { AuthUser } from '../auth/jwt-payload';
 import { SendMessageDto } from './dto/send-message.dto';
 import { CloseChatDto } from './dto/close-chat.dto';
+import { HistoryQueryDto } from './dto/history-query.dto';
 import { SlidingWindowRateLimiter } from './rate-limiter';
 import { WsAckExceptionFilter } from './ws-ack-exception.filter';
 
@@ -85,7 +86,8 @@ export class ChatsGateway implements OnGatewayConnection {
       client.data.orderId = orderId;
       await client.join(roomName(orderId));
 
-      const history = await this.chatsService.getChatHistory(orderId);
+      // Latest page only; older pages via `loadHistory`.
+      const history = await this.chatsService.getHistoryPage({ orderId });
       client.emit('chatHistory', history);
     } catch (error) {
       client.emit('error', { message: error.message });
@@ -106,7 +108,7 @@ export class ChatsGateway implements OnGatewayConnection {
   @SubscribeMessage('message')
   async handleMessage(
     @ConnectedSocket() client: ChatSocket,
-    @MessageBody() { content }: SendMessageDto,
+    @MessageBody() { content, clientMessageId }: SendMessageDto,
   ) {
     const { user, orderId } = this.session(client);
 
@@ -117,15 +119,29 @@ export class ChatsGateway implements OnGatewayConnection {
       );
     }
 
-    const message = await this.chatsService.saveMessage(
+    const { message, created } = await this.chatsService.saveMessage(
       user.id,
       orderId,
       content,
+      clientMessageId,
     );
 
-    this.server.to(roomName(orderId)).emit('message', message);
+    // A resend was already broadcast when it was first stored.
+    if (created) {
+      this.server.to(roomName(orderId)).emit('message', message);
+    }
 
-    return { success: true, message };
+    return { success: true, message, duplicate: !created };
+  }
+
+  @SubscribeMessage('loadHistory')
+  async handleLoadHistory(
+    @ConnectedSocket() client: ChatSocket,
+    @MessageBody() query: HistoryQueryDto,
+  ) {
+    const { orderId } = this.session(client);
+    const page = await this.chatsService.getHistoryPage({ orderId }, query);
+    return { success: true, ...page };
   }
 
   @SubscribeMessage('closeChat')

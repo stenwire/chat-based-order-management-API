@@ -76,6 +76,7 @@ describeWithRedis('Chat across two API instances (e2e)', () => {
     );
     await ownerSocket.timeout(2000).emitWithAck('message', {
       content: 'Hello from instance one',
+      clientMessageId: 'from-one',
     });
     expect(await atAdmin).toMatchObject({
       content: 'Hello from instance one',
@@ -88,6 +89,7 @@ describeWithRedis('Chat across two API instances (e2e)', () => {
     );
     await adminSocket.timeout(2000).emitWithAck('message', {
       content: 'Reply from instance two',
+      clientMessageId: 'from-two',
     });
     expect(await atOwner).toMatchObject({
       content: 'Reply from instance two',

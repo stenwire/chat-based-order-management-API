@@ -95,9 +95,16 @@ export async function createOrder(ctx: TestContext, user: TestUser) {
   return response.body as { id: string; status: string };
 }
 
+export interface HistoryPage {
+  messages: any[];
+  hasMore: boolean;
+  nextBefore: string | null;
+}
+
 export interface ChatConnection {
   socket: Socket;
   history?: unknown[];
+  page?: HistoryPage;
   error?: string;
 }
 
@@ -131,9 +138,9 @@ export function connectChat(
       reject(new Error('No chatHistory or error event within 5s'));
     }, 5000);
 
-    socket.once('chatHistory', (history) => {
+    socket.once('chatHistory', (page: HistoryPage) => {
       clearTimeout(timer);
-      resolve({ socket, history });
+      resolve({ socket, history: page.messages, page });
     });
     socket.once('error', (error: { message: string }) => {
       clearTimeout(timer);

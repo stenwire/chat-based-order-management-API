@@ -12,7 +12,7 @@ import { AccessTokenService } from '../auth/access-token.service';
 
 const mockChatsService = {
   assertCanJoin: jest.fn(),
-  getChatHistory: jest.fn(),
+  getHistoryPage: jest.fn(),
   saveMessage: jest.fn(),
   closeChat: jest.fn(),
 };
@@ -73,7 +73,8 @@ describe('ChatsGateway', () => {
         query: { oid: 'order1', uid: 'spoofed' },
       });
       mockAccessTokens.verify.mockResolvedValueOnce(owner);
-      mockChatsService.getChatHistory.mockResolvedValueOnce(['message1']);
+      const page = { messages: ['message1'], hasMore: false, nextBefore: null };
+      mockChatsService.getHistoryPage.mockResolvedValueOnce(page);
 
       await gateway.handleConnection(client);
 
@@ -83,7 +84,10 @@ describe('ChatsGateway', () => {
       );
       expect(client.data).toEqual({ user: owner, orderId: 'order1' });
       expect(client.join).toHaveBeenCalledWith('room:order1');
-      expect(client.emit).toHaveBeenCalledWith('chatHistory', ['message1']);
+      expect(mockChatsService.getHistoryPage).toHaveBeenCalledWith({
+        orderId: 'order1',
+      });
+      expect(client.emit).toHaveBeenCalledWith('chatHistory', page);
     });
 
     it('rejects a missing token', async () => {
@@ -136,51 +140,113 @@ describe('ChatsGateway', () => {
   });
 
   describe('handleMessage', () => {
+    let emit: jest.Mock;
     const joined = () => {
       const client = makeClient();
       client.data = { user: owner, orderId: 'order1' };
       return client;
     };
+    const payload = (content: string, clientMessageId = `id-${content}`) => ({
+      content,
+      clientMessageId,
+    });
 
     beforeEach(() => {
-      gateway.server = { to: jest.fn(() => ({ emit: jest.fn() })) } as any;
+      emit = jest.fn();
+      gateway.server = { to: jest.fn(() => ({ emit })) } as any;
       mockChatsService.saveMessage.mockImplementation(
-        async (userId, orderId, content) => ({ id: 'm', userId, content }),
+        async (userId, orderId, content, clientMessageId) => ({
+          message: { id: 'm', userId, content, clientMessageId },
+          created: true,
+        }),
       );
     });
 
     it('refuses messages before the handshake check completes', async () => {
       await expect(
-        gateway.handleMessage(makeClient(), { content: 'hello' }),
+        gateway.handleMessage(makeClient(), payload('hello')),
       ).rejects.toThrow(new WsException('Not authenticated'));
       expect(mockChatsService.saveMessage).not.toHaveBeenCalled();
     });
 
-    it('saves and acks with the stored message', async () => {
-      const result = await gateway.handleMessage(joined(), { content: 'hi' });
+    it('saves, broadcasts and acks with the stored message', async () => {
+      const result = await gateway.handleMessage(joined(), payload('hi'));
 
+      const message = {
+        id: 'm',
+        userId: 'user1',
+        content: 'hi',
+        clientMessageId: 'id-hi',
+      };
+      expect(mockChatsService.saveMessage).toHaveBeenCalledWith(
+        'user1',
+        'order1',
+        'hi',
+        'id-hi',
+      );
+      expect(emit).toHaveBeenCalledWith('message', message);
+      expect(result).toEqual({ success: true, message, duplicate: false });
+    });
+
+    it('acks a resend with the stored message without broadcasting it again', async () => {
+      const stored = { id: 'm', content: 'hi', clientMessageId: 'id-hi' };
+      mockChatsService.saveMessage.mockResolvedValueOnce({
+        message: stored,
+        created: false,
+      });
+
+      const result = await gateway.handleMessage(joined(), payload('hi'));
+
+      expect(emit).not.toHaveBeenCalled();
       expect(result).toEqual({
         success: true,
-        message: { id: 'm', userId: 'user1', content: 'hi' },
+        message: stored,
+        duplicate: true,
       });
     });
 
     it('rate-limits each socket without saving the excess', async () => {
       const client = joined();
       for (let i = 0; i < MESSAGE_RATE_LIMIT.limit; i++) {
-        await gateway.handleMessage(client, { content: `m${i}` });
+        await gateway.handleMessage(client, payload(`m${i}`));
       }
 
       await expect(
-        gateway.handleMessage(client, { content: 'one too many' }),
+        gateway.handleMessage(client, payload('one too many')),
       ).rejects.toThrow(/Rate limit exceeded/);
       expect(mockChatsService.saveMessage).toHaveBeenCalledTimes(
         MESSAGE_RATE_LIMIT.limit,
       );
 
       await expect(
-        gateway.handleMessage(joined(), { content: 'other socket' }),
+        gateway.handleMessage(joined(), payload('other socket')),
       ).resolves.toMatchObject({ success: true });
+    });
+  });
+
+  describe('handleLoadHistory', () => {
+    it('returns the requested page of the joined room', async () => {
+      const client = makeClient();
+      client.data = { user: owner, orderId: 'order1' };
+      const page = { messages: [], hasMore: false, nextBefore: null };
+      mockChatsService.getHistoryPage.mockResolvedValueOnce(page);
+
+      const result = await gateway.handleLoadHistory(client, {
+        before: 'm-1',
+        limit: 20,
+      });
+
+      expect(mockChatsService.getHistoryPage).toHaveBeenCalledWith(
+        { orderId: 'order1' },
+        { before: 'm-1', limit: 20 },
+      );
+      expect(result).toEqual({ success: true, ...page });
+    });
+
+    it('requires a joined socket', async () => {
+      await expect(gateway.handleLoadHistory(makeClient(), {})).rejects.toThrow(
+        'Not authenticated',
+      );
     });
   });
 

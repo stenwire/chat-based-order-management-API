@@ -72,12 +72,15 @@ Only the order's owner and the room's assigned admin can join. A missing, invali
 
 | Client event | Payload | Ack |
 | --- | --- | --- |
-| `message` | `{ content }`, trimmed, 1 to 2,000 characters | `{ success: true, message }` |
+| `message` | `{ content, clientMessageId }`: content trimmed, 1 to 2,000 characters; `clientMessageId` 1 to 64 letters, digits, `-` or `_` (e.g. `crypto.randomUUID()`) | `{ success: true, message, duplicate }` |
+| `loadHistory` | `{ before?, limit? }`: `before` is a message ID, `limit` 1 to 50 (default 50) | `{ success: true, messages, hasMore, nextBefore }` |
 | `closeChat` | `{ closingSummary }`, trimmed, 1 to 1,000 characters (assigned admin only) | `{ success: true }` |
 
-Any failure (invalid payload, rate limit, no access) is acked as `{ success: false, error }`. Each socket may send at most 10 messages per 10 seconds. The server emits `chatHistory` on join, `message` for each new message, and `chatClosed` before disconnecting everyone when the chat closes.
+Any failure (invalid payload, rate limit, no access) is acked as `{ success: false, error }`. Each socket may send at most 10 messages per 10 seconds.
 
-To try it in a browser, open `chat.html` from the root directory, paste an access token and an order ID, and connect. Open it again in an incognito window with the other account's token to chat between the two.
+The server emits `chatHistory` on join with the latest 50 messages (`{ messages, hasMore, nextBefore }`, messages oldest first), `message` for each new message, and `chatClosed` before disconnecting everyone when the chat closes. To load older messages, send `loadHistory` with `before: nextBefore` until `hasMore` is false. `GET /api/v1/chatrooms/:id/messages?before=&limit=` pages the same way over REST, for the order's owner and admins.
+
+Sending is safe to retry: if an ack does not arrive, resend with the same `clientMessageId`. The server stores the message once (the ID is unique per chat room), acks the resend with the stored message and `duplicate: true`, and does not broadcast it again.
 
 ### Admin assignment
 Each new order's chat room goes to the admin with the fewest `OPEN` rooms; ties go to the smallest admin ID. If no admin exists, the order is still created and its room has `adminId: null`. An admin takes an unassigned room with `POST /api/v1/chatrooms/:id/claim`. Claiming a room you already hold is a no-op, and a room held by another admin returns `409`.
@@ -131,6 +134,7 @@ Changes from the December 2026 hardening work that existing clients must adapt t
 - **Deleting orders.** Deleting a `REVIEW` order now works and also removes its chat room and messages; before, it always failed. Deleting an order past `REVIEW` returns `409` (was `403`).
 - **Socket payloads.** `message` now takes `{ content }` and `closeChat` takes `{ closingSummary }` instead of a bare string. Failures are always acked as `{ success: false, error }`, and unexpected server errors are reported as `Internal server error` instead of the raw error text.
 - **Unassigned rooms.** `chatRoom.adminId` can now be `null`, when no admin existed at order creation. Order creation no longer fails with `403` when there are no admins.
+- **Chat history and message IDs.** `message` requires a `clientMessageId`. `chatHistory` is now `{ messages, hasMore, nextBefore }` with only the latest 50 messages instead of a bare array of the whole history; use `loadHistory` or `GET /api/v1/chatrooms/:id/messages` for older ones.
 
 ## Why did I use Docker and Makefile
 The combination of **Docker** and a **Makefile** is highly effective for local development because it simplifies and standardizes the development environment and workflows:
