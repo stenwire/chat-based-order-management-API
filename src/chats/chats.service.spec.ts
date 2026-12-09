@@ -29,6 +29,9 @@ const mockPrismaService: any = {
   outboxEvent: {
     create: jest.fn(),
   },
+  orderStatusHistory: {
+    create: jest.fn(),
+  },
   $transaction: jest.fn((callback) => callback(mockPrismaService)),
 };
 
@@ -188,6 +191,14 @@ describe('ChatsService', () => {
       expect(prisma.order.updateMany).toHaveBeenCalledWith({
         where: { id: 'order-id', status: OrderStatus.REVIEW },
         data: { status: OrderStatus.PROCESSING },
+      });
+      expect(prisma.orderStatusHistory.create).toHaveBeenCalledWith({
+        data: {
+          orderId: 'order-id',
+          from: OrderStatus.REVIEW,
+          to: OrderStatus.PROCESSING,
+          actorId: 'admin-id',
+        },
       });
       expect(prisma.outboxEvent.create).toHaveBeenCalledWith({
         data: {

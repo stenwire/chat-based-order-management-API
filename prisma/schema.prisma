@@ -47,6 +47,7 @@ model User {
   messages      Message[]  // Messages sent by the user
   chatRooms    ChatRoom[] @relation("AdminChatRooms") // Chat rooms where user is admin
   createdChats ChatRoom[] @relation("CreatedByUser")  // Chat rooms created by user
+  statusChanges OrderStatusHistory[]
 }
 
 model Order {
@@ -63,6 +64,7 @@ model Order {
   userId    String
   user      User      @relation(fields: [userId], references: [id])
   chatRoom  ChatRoom?
+  statusHistory OrderStatusHistory[]
 
   @@index([userId])
 }
@@ -131,4 +133,19 @@ model AuditLog {
   recordedAt  DateTime @default(now())
 
   @@index([aggregateId])
+}
+
+// One row per status change, written in the same transaction as the change.
+// `from` is null for the row recording the order's creation.
+model OrderStatusHistory {
+  id      String       @id @default(uuid())
+  orderId String
+  order   Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  from    OrderStatus?
+  to      OrderStatus
+  actorId String?
+  actor   User?        @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  at      DateTime     @default(now())
+
+  @@index([orderId, at])
 }

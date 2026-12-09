@@ -52,6 +52,7 @@ describe('order state machine', () => {
         findUnique: jest.fn(),
         findUniqueOrThrow: jest.fn(),
       },
+      orderStatusHistory: { create: jest.fn() },
     };
 
     beforeEach(() => jest.resetAllMocks());
@@ -61,7 +62,7 @@ describe('order state machine', () => {
       tx.order.findUniqueOrThrow.mockResolvedValueOnce({ status: COMPLETED });
 
       await expect(
-        applyTransition(tx as any, 'order-1', complete),
+        applyTransition(tx as any, 'order-1', complete, 'admin-1'),
       ).resolves.toEqual({ status: COMPLETED });
       expect(tx.order.updateMany).toHaveBeenCalledWith({
         where: {
@@ -71,17 +72,29 @@ describe('order state machine', () => {
         },
         data: { status: COMPLETED },
       });
+      expect(tx.orderStatusHistory.create).toHaveBeenCalledWith({
+        data: {
+          orderId: 'order-1',
+          from: PROCESSING,
+          to: COMPLETED,
+          actorId: 'admin-1',
+        },
+      });
     });
 
     it('returns 409 with the current status when the order moved on', async () => {
       tx.order.updateMany.mockResolvedValueOnce({ count: 0 });
       tx.order.findUnique.mockResolvedValueOnce({ status: COMPLETED });
 
-      const error = await applyTransition(tx as any, 'order-1', complete).catch(
-        (e) => e,
-      );
+      const error = await applyTransition(
+        tx as any,
+        'order-1',
+        complete,
+        'admin-1',
+      ).catch((e) => e);
 
       expect(error).toBeInstanceOf(ConflictException);
+      expect(tx.orderStatusHistory.create).not.toHaveBeenCalled();
       expect(error.getResponse()).toMatchObject({
         currentStatus: COMPLETED,
         message: `Cannot move order from ${COMPLETED} to ${COMPLETED}: it must be ${PROCESSING}`,
@@ -92,9 +105,12 @@ describe('order state machine', () => {
       tx.order.updateMany.mockResolvedValueOnce({ count: 0 });
       tx.order.findUnique.mockResolvedValueOnce({ status: PROCESSING });
 
-      const error = await applyTransition(tx as any, 'order-1', complete).catch(
-        (e) => e,
-      );
+      const error = await applyTransition(
+        tx as any,
+        'order-1',
+        complete,
+        'admin-1',
+      ).catch((e) => e);
 
       expect(error).toBeInstanceOf(ConflictException);
       expect(error.getResponse().message).toContain('chat must be CLOSED');
@@ -105,7 +121,7 @@ describe('order state machine', () => {
       tx.order.findUnique.mockResolvedValueOnce(null);
 
       await expect(
-        applyTransition(tx as any, 'missing', complete),
+        applyTransition(tx as any, 'missing', complete, 'admin-1'),
       ).rejects.toThrow(NotFoundException);
     });
   });

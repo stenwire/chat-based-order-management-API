@@ -82,6 +82,9 @@ To try it in a browser, open `chat.html` from the root directory, paste an acces
 ### Admin assignment
 Each new order's chat room goes to the admin with the fewest `OPEN` rooms; ties go to the smallest admin ID. If no admin exists, the order is still created and its room has `adminId: null`. An admin takes an unassigned room with `POST /api/v1/chatrooms/:id/claim`. Claiming a room you already hold is a no-op, and a room held by another admin returns `409`.
 
+### Order status history
+Every status change is stored in `OrderStatusHistory` (from, to, who made it, when), written in the same transaction as the change, plus one entry for the order's creation. `GET /api/v1/orders/:id/history` returns it oldest first, to the order's owner and to admins.
+
 ### Domain events
 State changes publish domain events to RabbitMQ through a transactional outbox:
 

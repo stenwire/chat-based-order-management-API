@@ -30,6 +30,10 @@ describe('OrdersService', () => {
     outboxEvent: {
       create: jest.fn(),
     },
+    orderStatusHistory: {
+      create: jest.fn(),
+      findMany: jest.fn(),
+    },
     user: {
       findMany: jest.fn(),
     },
@@ -95,6 +99,14 @@ describe('OrdersService', () => {
           adminId,
           userId,
           status: ChatRoomStatus.OPEN,
+        },
+      });
+      expect(mockPrismaService.orderStatusHistory.create).toHaveBeenCalledWith({
+        data: {
+          orderId: 'order-123',
+          from: null,
+          to: OrderStatus.REVIEW,
+          actorId: userId,
         },
       });
       expect(mockPrismaService.outboxEvent.create).toHaveBeenCalledWith({
@@ -287,6 +299,44 @@ describe('OrdersService', () => {
       await expect(
         service.updateStatus(orderId, OrderStatus.COMPLETED, 'admin-1'),
       ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  describe('getHistory', () => {
+    it('returns the history oldest first after the access check', async () => {
+      const history = [{ from: null, to: OrderStatus.REVIEW }];
+      mockPrismaService.order.findUnique.mockResolvedValueOnce({
+        id: 'order-123',
+        userId: 'user-123',
+      });
+      mockPrismaService.orderStatusHistory.findMany.mockResolvedValueOnce(
+        history,
+      );
+
+      await expect(
+        service.getHistory('order-123', 'user-123', UserRole.USER),
+      ).resolves.toBe(history);
+      expect(
+        mockPrismaService.orderStatusHistory.findMany,
+      ).toHaveBeenCalledWith({
+        where: { orderId: 'order-123' },
+        orderBy: { at: 'asc' },
+        select: { from: true, to: true, actorId: true, at: true },
+      });
+    });
+
+    it('refuses users who neither own the order nor are admins', async () => {
+      mockPrismaService.order.findUnique.mockResolvedValueOnce({
+        id: 'order-123',
+        userId: 'someone-else',
+      });
+
+      await expect(
+        service.getHistory('order-123', 'user-123', UserRole.USER),
+      ).rejects.toThrow(ForbiddenException);
+      expect(
+        mockPrismaService.orderStatusHistory.findMany,
+      ).not.toHaveBeenCalled();
     });
   });
 

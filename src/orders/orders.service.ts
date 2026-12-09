@@ -16,6 +16,7 @@ import {
   UserRole,
 } from '@prisma/client';
 import { FindOrderDto } from './dto/find-order-dto';
+import { OrderStatusHistoryDto } from './dto/order-status-history.dto';
 import { applyTransition, findTransition } from './order-state';
 import { findLeastLoadedAdmin } from './admin-assignment';
 import { recordEvent } from '../events/domain-events';
@@ -33,6 +34,15 @@ export class OrdersService {
           ...(createOrderDto as Prisma.OrderUncheckedCreateInput),
           userId,
           status: OrderStatus.REVIEW,
+        },
+      });
+
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: order.id,
+          from: null,
+          to: order.status,
+          actorId: userId,
         },
       });
 
@@ -125,6 +135,20 @@ export class OrdersService {
     });
   }
 
+  async getHistory(
+    id: string,
+    userId: string,
+    userRole: UserRole,
+  ): Promise<OrderStatusHistoryDto[]> {
+    await this.findOne(id, userId, userRole);
+
+    return this.prisma.orderStatusHistory.findMany({
+      where: { orderId: id },
+      orderBy: { at: 'asc' },
+      select: { from: true, to: true, actorId: true, at: true },
+    });
+  }
+
   // REVIEW -> PROCESSING happens only when the assigned admin closes the
   // chat, so COMPLETED is the only status this endpoint can set.
   async updateStatus(
@@ -141,7 +165,7 @@ export class OrdersService {
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const order = await applyTransition(tx, id, transition);
+      const order = await applyTransition(tx, id, transition, actorId);
       await recordEvent(tx, {
         type: 'OrderCompleted',
         aggregateId: id,

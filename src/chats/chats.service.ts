@@ -120,7 +120,12 @@ export class ChatsService {
         return { chatRoom: await current(), changed: false };
       }
 
-      await applyTransition(tx, chatRoom.orderId, CHAT_CLOSED_TRANSITION);
+      await applyTransition(
+        tx,
+        chatRoom.orderId,
+        CHAT_CLOSED_TRANSITION,
+        adminId,
+      );
       await recordEvent(tx, {
         type: 'ChatClosed',
         aggregateId: chatRoom.orderId,

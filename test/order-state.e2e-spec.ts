@@ -216,4 +216,67 @@ describe('Order state machine (e2e)', () => {
       expect(await statusOf(id)).toBe(PROCESSING);
     });
   });
+
+  describe('GET /orders/:id/history', () => {
+    const history = (orderId: string, user: TestUser) =>
+      http()
+        .get(`${API}/orders/${orderId}/history`)
+        .set('Authorization', `Bearer ${user.token}`);
+
+    it('records every change with its actor, oldest first', async () => {
+      const id = await orderIn(COMPLETED);
+
+      const { body } = await history(id, owner).expect(200);
+
+      expect(body).toEqual([
+        { from: null, to: REVIEW, actorId: owner.id, at: expect.any(String) },
+        {
+          from: REVIEW,
+          to: PROCESSING,
+          actorId: admin.id,
+          at: expect.any(String),
+        },
+        {
+          from: PROCESSING,
+          to: COMPLETED,
+          actorId: admin.id,
+          at: expect.any(String),
+        },
+      ]);
+      const times = body.map((entry) => Date.parse(entry.at));
+      expect([...times].sort((a, b) => a - b)).toEqual(times);
+    });
+
+    it('adds nothing for a refused transition', async () => {
+      const { id } = await createOrder(ctx, owner);
+      await setStatus(id, COMPLETED).expect(409);
+
+      const { body } = await history(id, owner).expect(200);
+
+      expect(body).toHaveLength(1);
+    });
+
+    it('is readable by any admin but not by other users', async () => {
+      const { id } = await createOrder(ctx, owner);
+      const otherAdmin = await createUser(ctx, UserRole.ADMIN, 'Other admin');
+      const stranger = await createUser(ctx, UserRole.USER, 'Stranger');
+
+      await history(id, otherAdmin).expect(200);
+      await history(id, stranger).expect(403);
+      await history('00000000-0000-0000-0000-000000000000', owner).expect(404);
+    });
+
+    it('is deleted with its order', async () => {
+      const { id } = await createOrder(ctx, owner);
+
+      await http()
+        .delete(`${API}/orders/${id}`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .expect(200);
+
+      expect(
+        await ctx.prisma.orderStatusHistory.count({ where: { orderId: id } }),
+      ).toBe(0);
+    });
+  });
 });

@@ -45,11 +45,13 @@ export function isLegalTransition(from: OrderStatus, to: OrderStatus) {
 }
 
 // Check and write in one UPDATE ... WHERE status = from, so two concurrent
-// requests cannot both pass; the loser sees count 0 and gets 409.
+// requests cannot both pass; the loser sees count 0 and gets 409. The
+// history row shares the caller's transaction.
 export async function applyTransition(
   tx: Prisma.TransactionClient,
   orderId: string,
   transition: OrderTransition,
+  actorId: string,
 ): Promise<Order> {
   const { count } = await tx.order.updateMany({
     where: { id: orderId, status: transition.from, ...transition.guard?.where },
@@ -57,6 +59,9 @@ export async function applyTransition(
   });
 
   if (count === 1) {
+    await tx.orderStatusHistory.create({
+      data: { orderId, from: transition.from, to: transition.to, actorId },
+    });
     return tx.order.findUniqueOrThrow({ where: { id: orderId } });
   }
 

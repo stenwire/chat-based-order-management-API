@@ -25,6 +25,7 @@ import {
   ApiBearerAuth,
 } from '@nestjs/swagger';
 import { OrderResponseDto } from './dto/order-response.dto';
+import { OrderStatusHistoryDto } from './dto/order-status-history.dto';
 
 @ApiTags('orders')
 @Controller(`orders`)
@@ -59,6 +60,21 @@ export class OrdersController {
     @GetCurrentUser() user: { id: string; role: UserRole },
   ) {
     return this.ordersService.findOne(id, user.id, user.role);
+  }
+
+  @Get(':id/history')
+  @ApiOperation({ summary: 'Status changes of an order, oldest first' })
+  @ApiResponse({ status: HttpStatus.OK, type: [OrderStatusHistoryDto] })
+  @ApiResponse({
+    status: HttpStatus.FORBIDDEN,
+    description: 'Neither the owner nor an admin',
+  })
+  @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'Order not found' })
+  async getHistory(
+    @Param('id') id: string,
+    @GetCurrentUser() user: { id: string; role: UserRole },
+  ) {
+    return this.ordersService.getHistory(id, user.id, user.role);
   }
 
   @Patch(':id')
