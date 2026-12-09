@@ -27,6 +27,9 @@ describe('OrdersService', () => {
     message: {
       deleteMany: jest.fn(),
     },
+    outboxEvent: {
+      create: jest.fn(),
+    },
     user: {
       findMany: jest.fn(),
     },
@@ -92,6 +95,19 @@ describe('OrdersService', () => {
           adminId,
           userId,
           status: ChatRoomStatus.OPEN,
+        },
+      });
+      expect(mockPrismaService.outboxEvent.create).toHaveBeenCalledWith({
+        data: {
+          aggregateId: 'order-123',
+          type: 'OrderCreated',
+          payload: {
+            orderId: 'order-123',
+            userId,
+            adminId,
+            quantity: 1,
+            description: 'Test order',
+          },
         },
       });
     });
@@ -214,9 +230,20 @@ describe('OrdersService', () => {
         status: OrderStatus.COMPLETED,
       });
 
-      const result = await service.updateStatus(orderId, OrderStatus.COMPLETED);
+      const result = await service.updateStatus(
+        orderId,
+        OrderStatus.COMPLETED,
+        'admin-1',
+      );
 
       expect(result.status).toBe(OrderStatus.COMPLETED);
+      expect(mockPrismaService.outboxEvent.create).toHaveBeenCalledWith({
+        data: {
+          aggregateId: orderId,
+          type: 'OrderCompleted',
+          payload: { orderId, completedBy: 'admin-1' },
+        },
+      });
       expect(mockPrismaService.order.updateMany).toHaveBeenCalledWith({
         where: {
           id: orderId,
@@ -230,12 +257,25 @@ describe('OrdersService', () => {
     it.each([OrderStatus.REVIEW, OrderStatus.PROCESSING])(
       'rejects setting %s directly',
       async (status) => {
-        await expect(service.updateStatus(orderId, status)).rejects.toThrow(
-          BadRequestException,
-        );
+        await expect(
+          service.updateStatus(orderId, status, 'admin-1'),
+        ).rejects.toThrow(BadRequestException);
         expect(mockPrismaService.order.updateMany).not.toHaveBeenCalled();
       },
     );
+
+    it('records no event when the transition is refused', async () => {
+      mockPrismaService.order.updateMany.mockResolvedValueOnce({ count: 0 });
+      mockPrismaService.order.findUnique.mockResolvedValueOnce({
+        id: orderId,
+        status: OrderStatus.REVIEW,
+      });
+
+      await expect(
+        service.updateStatus(orderId, OrderStatus.COMPLETED, 'admin-1'),
+      ).rejects.toThrow(ConflictException);
+      expect(mockPrismaService.outboxEvent.create).not.toHaveBeenCalled();
+    });
 
     it('returns 409 when the order is not ready to complete', async () => {
       mockPrismaService.order.updateMany.mockResolvedValueOnce({ count: 0 });
@@ -245,7 +285,7 @@ describe('OrdersService', () => {
       });
 
       await expect(
-        service.updateStatus(orderId, OrderStatus.COMPLETED),
+        service.updateStatus(orderId, OrderStatus.COMPLETED, 'admin-1'),
       ).rejects.toThrow(ConflictException);
     });
   });

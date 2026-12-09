@@ -102,3 +102,33 @@ model Message {
   @@index([userId])
   @@index([chatRoomId])
 }
+
+// Transactional outbox: written in the same transaction as the state change,
+// then published to RabbitMQ by OutboxPublisher.
+model OutboxEvent {
+  id            String    @id @default(uuid())
+  sequence      BigInt    @unique @default(autoincrement()) // publish order
+  aggregateId   String
+  type          String
+  payload       Json
+  createdAt     DateTime  @default(now())
+  publishedAt   DateTime?
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime  @default(now()) // retry backoff
+  lastError     String?
+
+  @@index([publishedAt, nextAttemptAt])
+  @@index([aggregateId])
+}
+
+// Written by the audit consumer; the event ID key makes redelivery a no-op.
+model AuditLog {
+  eventId     String   @id
+  type        String
+  aggregateId String
+  payload     Json
+  occurredAt  DateTime
+  recordedAt  DateTime @default(now())
+
+  @@index([aggregateId])
+}

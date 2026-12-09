@@ -44,6 +44,8 @@ export async function createTestApp(): Promise<TestContext> {
 }
 
 export async function cleanDatabase(prisma: PrismaService) {
+  await prisma.auditLog.deleteMany();
+  await prisma.outboxEvent.deleteMany();
   await prisma.message.deleteMany();
   await prisma.chatRoom.deleteMany();
   await prisma.order.deleteMany();

@@ -18,6 +18,7 @@ import {
 import { FindOrderDto } from './dto/find-order-dto';
 import { applyTransition, findTransition } from './order-state';
 import { findLeastLoadedAdmin } from './admin-assignment';
+import { recordEvent } from '../events/domain-events';
 
 @Injectable()
 export class OrdersService {
@@ -35,12 +36,25 @@ export class OrdersService {
         },
       });
 
+      const adminId = await findLeastLoadedAdmin(tx);
       await tx.chatRoom.create({
         data: {
           orderId: order.id,
-          adminId: await findLeastLoadedAdmin(tx),
+          adminId,
           userId,
           status: ChatRoomStatus.OPEN,
+        },
+      });
+
+      await recordEvent(tx, {
+        type: 'OrderCreated',
+        aggregateId: order.id,
+        payload: {
+          orderId: order.id,
+          userId,
+          adminId,
+          quantity: order.quantity,
+          description: order.description,
         },
       });
 
@@ -113,7 +127,11 @@ export class OrdersService {
 
   // REVIEW -> PROCESSING happens only when the assigned admin closes the
   // chat, so COMPLETED is the only status this endpoint can set.
-  async updateStatus(id: string, status: OrderStatus): Promise<Order> {
+  async updateStatus(
+    id: string,
+    status: OrderStatus,
+    actorId: string,
+  ): Promise<Order> {
     const transition = findTransition(status, 'ADMIN');
 
     if (!transition) {
@@ -122,9 +140,15 @@ export class OrdersService {
       );
     }
 
-    return this.prisma.$transaction((tx) =>
-      applyTransition(tx, id, transition),
-    );
+    return this.prisma.$transaction(async (tx) => {
+      const order = await applyTransition(tx, id, transition);
+      await recordEvent(tx, {
+        type: 'OrderCompleted',
+        aggregateId: id,
+        payload: { orderId: id, completedBy: actorId },
+      });
+      return order;
+    });
   }
 
   async remove(id: string, userId: string, userRole: UserRole) {

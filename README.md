@@ -82,6 +82,15 @@ To try it in a browser, open `chat.html` from the root directory, paste an acces
 ### Admin assignment
 Each new order's chat room goes to the admin with the fewest `OPEN` rooms; ties go to the smallest admin ID. If no admin exists, the order is still created and its room has `adminId: null`. An admin takes an unassigned room with `POST /api/v1/chatrooms/:id/claim`. Claiming a room you already hold is a no-op, and a room held by another admin returns `409`.
 
+### Domain events
+State changes publish domain events to RabbitMQ through a transactional outbox:
+
+1. `OrderCreated`, `ChatClosed` and `OrderCompleted` are inserted into the `OutboxEvent` table in the same transaction as the change they describe, so an event exists if and only if the change committed.
+2. `OutboxPublisher` polls unpublished rows every second (`FOR UPDATE SKIP LOCKED`, so several API instances can run it), publishes them with publisher confirms to the `orders` topic exchange (`order.created`, `chat.closed`, `order.completed`), and marks them published. A failed publish is retried with exponential backoff up to one minute. Events for the same order are always published in order.
+3. `AuditConsumer` reads the `orders.audit` queue and writes each event to `AuditLog`, keyed by event ID, so a redelivered event is recorded once. A message that fails 5 times, or cannot be parsed, goes to the `orders.audit.dlq` dead-letter queue.
+
+Delivery is at least once: a crash after RabbitMQ confirms but before the row is marked published sends that event again, which the consumer absorbs. The RabbitMQ management UI is at http://localhost:15672 (guest/guest).
+
 ### Screenshot of HTML file:
 <p align="center">
   <a href="http://nestjs.com/" target="blank"><img src="https://pixhive.s3.us-east-2.amazonaws.com/images/Screenshot%202024-12-31%20202151.png" width=auto alt="Scrennshot of web page" /></a>
@@ -94,6 +103,8 @@ $ make run-test # unit tests
 ```bash
 $ make run-e2e-test # e2e tests
 ```
+The e2e tests use their own database (your database name plus `_test`, migrated automatically) and their own RabbitMQ virtual host (`orders_test`), so they never touch development data.
+
 > ⚠️ Find other Make commands in the Makefile located in the root directory
 
 ---

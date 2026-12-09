@@ -26,6 +26,9 @@ const mockPrismaService: any = {
     findUnique: jest.fn(),
     findUniqueOrThrow: jest.fn(),
   },
+  outboxEvent: {
+    create: jest.fn(),
+  },
   $transaction: jest.fn((callback) => callback(mockPrismaService)),
 };
 
@@ -186,6 +189,18 @@ describe('ChatsService', () => {
         where: { id: 'order-id', status: OrderStatus.REVIEW },
         data: { status: OrderStatus.PROCESSING },
       });
+      expect(prisma.outboxEvent.create).toHaveBeenCalledWith({
+        data: {
+          aggregateId: 'order-id',
+          type: 'ChatClosed',
+          payload: {
+            orderId: 'order-id',
+            chatRoomId: 'room-id',
+            adminId: 'admin-id',
+            closingSummary: 'done',
+          },
+        },
+      });
     });
 
     it('rejects an admin who is not assigned to the room', async () => {
@@ -217,6 +232,7 @@ describe('ChatsService', () => {
 
       expect(result).toEqual({ chatRoom: closedRoom, changed: false });
       expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.outboxEvent.create).not.toHaveBeenCalled();
     });
 
     it('treats losing a concurrent close as a no-op success', async () => {

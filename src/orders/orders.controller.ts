@@ -88,8 +88,9 @@ export class OrdersController {
   async updateStatus(
     @Param('id') id: string,
     @Body() { status }: UpdateOrderStatusDto,
+    @GetCurrentUser('id') adminId: string,
   ) {
-    return this.ordersService.updateStatus(id, status);
+    return this.ordersService.updateStatus(id, status, adminId);
   }
 
   @Delete(':id')

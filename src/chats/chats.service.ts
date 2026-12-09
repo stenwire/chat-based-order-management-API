@@ -6,6 +6,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { ChatRoom, ChatRoomStatus, OrderStatus } from '@prisma/client';
 import { applyTransition, findTransition } from '../orders/order-state';
+import { recordEvent } from '../events/domain-events';
 
 const CHAT_CLOSED_TRANSITION = findTransition(
   OrderStatus.PROCESSING,
@@ -120,6 +121,16 @@ export class ChatsService {
       }
 
       await applyTransition(tx, chatRoom.orderId, CHAT_CLOSED_TRANSITION);
+      await recordEvent(tx, {
+        type: 'ChatClosed',
+        aggregateId: chatRoom.orderId,
+        payload: {
+          orderId: chatRoom.orderId,
+          chatRoomId: chatRoom.id,
+          adminId,
+          closingSummary,
+        },
+      });
 
       return { chatRoom: await current(), changed: true };
     });

@@ -6,6 +6,7 @@ import { OrdersModule } from './orders/orders.module';
 import { ChatroomsModule } from './chatrooms/chatrooms.module';
 import { ChatsModule } from './chats/chats.module';
 import { AuthModule } from './auth/auth.module';
+import { EventsModule } from './events/events.module';
 import configuration from './config/configuration';
 import { ConfigModule } from '@nestjs/config';
 
@@ -19,6 +20,7 @@ import { ConfigModule } from '@nestjs/config';
     ChatroomsModule,
     ChatsModule,
     AuthModule,
+    EventsModule,
   ],
   controllers: [AppController],
   providers: [AppService, PrismaService],
