@@ -11,7 +11,6 @@ import { OrdersModule } from '../orders/orders.module';
 
 describe('ChatroomsService', () => {
   let service: ChatRoomsService;
-  let prismaService: PrismaService;
 
   const mockPrismaService = {
     chatRoom: {
@@ -62,7 +61,6 @@ describe('ChatroomsService', () => {
     }).compile();
 
     service = module.get<ChatRoomsService>(ChatRoomsService);
-    prismaService = module.get<PrismaService>(PrismaService);
   });
 
   afterEach(() => {

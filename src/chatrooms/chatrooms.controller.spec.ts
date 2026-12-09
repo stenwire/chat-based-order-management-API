@@ -15,7 +15,6 @@ import { OrdersModule } from '../orders/orders.module';
 
 describe('ChatroomsController', () => {
   let controller: ChatRoomsController;
-  let service: ChatRoomsService;
 
   const mockChatRoom = {
     id: '1',
@@ -70,7 +69,6 @@ describe('ChatroomsController', () => {
     }).compile();
 
     controller = module.get<ChatRoomsController>(ChatRoomsController);
-    service = module.get<ChatRoomsService>(ChatRoomsService);
   });
 
   afterEach(() => {

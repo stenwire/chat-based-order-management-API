@@ -13,14 +13,12 @@ import {
   GetRefreshToken,
 } from './decorators/get-current-user.decorator';
 import { Public } from './decorators/public.decorator';
-import { JwtRefreshAuthGuard } from './guards/jwt-refresh.guard';
 import {
   ApiTags,
   ApiResponse,
   ApiBearerAuth,
   ApiOperation,
 } from '@nestjs/swagger';
-import { User } from '@prisma/client';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 
 @ApiTags('auth')
