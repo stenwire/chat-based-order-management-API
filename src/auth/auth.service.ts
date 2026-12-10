@@ -146,7 +146,9 @@ export class AuthService {
         },
         {
           secret: this.configService.get<string>('JWT_ACCESS_SECRET'),
-          expiresIn: '120m',
+          expiresIn: this.configService.getOrThrow<string>(
+            'jwt.accessExpiresIn',
+          ),
         },
       ),
       this.jwtService.signAsync(

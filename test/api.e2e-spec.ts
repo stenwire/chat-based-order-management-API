@@ -205,6 +205,20 @@ describe('E2E Tests', () => {
         .expect(HttpStatus.OK);
     });
 
+    it('issues access tokens that last 15 minutes', async () => {
+      const lifetime = (token: string) => {
+        const { iat, exp } = jwtService.decode(token);
+        return exp - iat;
+      };
+      const signedUp = await signUp();
+      const { body: refreshed } = await refresh({
+        refreshToken: signedUp.refreshToken,
+      }).expect(HttpStatus.CREATED);
+
+      expect(lifetime(signedUp.accessToken)).toBe(15 * 60);
+      expect(lifetime(refreshed.accessToken)).toBe(15 * 60);
+    });
+
     it('rejects a refresh token once it has been rotated out', async () => {
       const { refreshToken: first } = await signUp();
       const { body } = await refresh({ refreshToken: first }).expect(

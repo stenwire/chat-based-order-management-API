@@ -38,6 +38,9 @@ describe('AuthService', () => {
 
   const mockConfigService = {
     get: jest.fn(),
+    getOrThrow: jest.fn((key: string) =>
+      key === 'jwt.accessExpiresIn' ? '15m' : undefined,
+    ),
   };
 
   beforeEach(async () => {
@@ -235,6 +238,11 @@ describe('AuthService', () => {
       const result = await service.refreshTokens(userId, refreshToken);
 
       expect(result).toEqual(mockTokens);
+      expect(mockJwtService.signAsync).toHaveBeenNthCalledWith(
+        1,
+        expect.any(Object),
+        expect.objectContaining({ expiresIn: '15m' }),
+      );
       expect(mockPrismaService.user.update).toHaveBeenCalledWith({
         where: { id: userId },
         data: { refreshToken: hashRefreshToken('newRefreshToken') },
