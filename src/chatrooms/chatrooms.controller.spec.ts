@@ -94,18 +94,37 @@ describe('ChatroomsController', () => {
     it('should return a chat room by id', async () => {
       mockChatRoomsService.findOne.mockResolvedValueOnce(mockChatRoom);
 
-      const result = await controller.findOne('1');
+      const result = await controller.findOne('1', {
+        id: mockChatRoom.userId,
+        role: UserRole.USER,
+      });
 
       expect(result).toEqual(mockChatRoom);
       expect(mockChatRoomsService.findOne).toHaveBeenCalledWith('1');
     });
 
+    it('lets any admin read a room', async () => {
+      mockChatRoomsService.findOne.mockResolvedValueOnce(mockChatRoom);
+
+      await expect(
+        controller.findOne('1', { id: 'other-admin', role: UserRole.ADMIN }),
+      ).resolves.toEqual(mockChatRoom);
+    });
+
+    it("forbids a user who is not the room's customer", async () => {
+      mockChatRoomsService.findOne.mockResolvedValueOnce(mockChatRoom);
+
+      await expect(
+        controller.findOne('1', { id: 'someone-else', role: UserRole.USER }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
     it('should throw NotFoundException when chat room not found', async () => {
       mockChatRoomsService.findOne.mockResolvedValueOnce(null);
 
-      await expect(controller.findOne('999')).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        controller.findOne('999', { id: '1', role: UserRole.USER }),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 

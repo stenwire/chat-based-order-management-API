@@ -271,6 +271,32 @@ describe('E2E Tests', () => {
         .expect(HttpStatus.NOT_FOUND);
     });
 
+    it("lets the room's customer read it by ID", async () => {
+      const response = await request(app.getHttpServer())
+        .get(`${chatRoomsEndpoint}/${testData.chatRooms.second}`)
+        .set('Authorization', `Bearer ${testData.users.regular.token}`)
+        .expect(HttpStatus.OK);
+
+      expect(response.body).toMatchObject({
+        id: testData.chatRooms.second,
+        orderId: testData.orders.second,
+      });
+    });
+
+    it('lets an admin read a room by ID', () => {
+      return request(app.getHttpServer())
+        .get(`${chatRoomsEndpoint}/${testData.chatRooms.second}`)
+        .set('Authorization', `Bearer ${testData.users.admin.token}`)
+        .expect(HttpStatus.OK);
+    });
+
+    it('forbids another user from reading a room by ID', () => {
+      return request(app.getHttpServer())
+        .get(`${chatRoomsEndpoint}/${testData.chatRooms.second}`)
+        .set('Authorization', `Bearer ${testData.users.regular2.token}`)
+        .expect(HttpStatus.FORBIDDEN);
+    });
+
     it('should get chat room by order ID', async () => {
       const response = await request(app.getHttpServer())
         .get(`${chatRoomsEndpoint}/order/${testData.orders.second}`)

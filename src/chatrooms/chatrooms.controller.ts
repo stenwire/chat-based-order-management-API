@@ -59,20 +59,27 @@ export class ChatRoomsController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Fetch one room' })
+  @ApiOperation({ summary: 'Fetch one room (its customer or ADMIN)' })
   @ApiResponse({
     status: HttpStatus.OK,
     description: 'Successful response',
     type: ChatRoomResponseDto,
   })
+  @ApiResponse({ status: HttpStatus.FORBIDDEN, description: 'No access' })
   @ApiResponse({
     status: HttpStatus.NOT_FOUND,
     description: 'Chat room not found',
   })
-  async findOne(@Param('id') id: string) {
+  async findOne(
+    @Param('id') id: string,
+    @GetCurrentUser() user: { id: string; role: UserRole },
+  ) {
     const chatRoom = await this.chatRoomsService.findOne(id);
     if (!chatRoom) {
       throw new NotFoundException(`Chat room with ID ${id} not found`);
+    }
+    if (chatRoom.userId !== user.id && user.role !== UserRole.ADMIN) {
+      throw new ForbiddenException('You do not have access to this chat room');
     }
     return chatRoom;
   }

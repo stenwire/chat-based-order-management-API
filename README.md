@@ -253,6 +253,7 @@ The e2e tests use their own database (your database name plus `_test`, migrated 
 - Order status history is recorded and exposed at `GET /orders/:id/history`.
 - Socket.IO uses Redis to work across instances, with a Compose profile that runs two instances behind nginx.
 - Message sends are idempotent through `clientMessageId`, and chat history is paginated.
+- `GET /chatrooms/:id` is limited to the room's customer and admins.
 - CI runs lint, build, unit and e2e tests. The e2e tests use their own database and RabbitMQ vhost, and the API applies migrations on startup.
 
 ### Breaking changes
@@ -265,6 +266,7 @@ Changes that existing clients must adapt to:
 - **Deleting orders.** Deleting a `REVIEW` order now works and also removes its chat room and messages; before, it always failed. Deleting an order past `REVIEW` returns `409` (was `403`).
 - **Socket payloads.** `message` now takes `{ content }` and `closeChat` takes `{ closingSummary }` instead of a bare string. Failures are always acked as `{ success: false, error }`, and unexpected server errors are reported as `Internal server error` instead of the raw error text.
 - **Unassigned rooms.** `chatRoom.adminId` can now be `null`, when no admin existed at order creation. Order creation no longer fails with `403` when there are no admins.
+- **Reading a chat room.** `GET /api/v1/chatrooms/:id` returns `403` unless the caller is the room's customer or an admin; before, any signed-in user could read any room and its messages.
 - **Chat history and message IDs.** `message` requires a `clientMessageId`. `chatHistory` is now `{ messages, hasMore, nextBefore }` with only the latest 50 messages instead of a bare array of the whole history; use `loadHistory` or `GET /api/v1/chatrooms/:id/messages` for older ones.
 
 ## Why did I use Docker and Makefile
