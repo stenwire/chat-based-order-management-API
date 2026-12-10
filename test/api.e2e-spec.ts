@@ -205,6 +205,18 @@ describe('E2E Tests', () => {
         .expect(HttpStatus.OK);
     });
 
+    it('rejects a refresh token once it has been rotated out', async () => {
+      const { refreshToken: first } = await signUp();
+      const { body } = await refresh({ refreshToken: first }).expect(
+        HttpStatus.CREATED,
+      );
+
+      await refresh({ refreshToken: first }).expect(HttpStatus.UNAUTHORIZED);
+      await refresh({ refreshToken: body.refreshToken }).expect(
+        HttpStatus.CREATED,
+      );
+    });
+
     it('rejects an access token sent as the refresh token', async () => {
       const { accessToken } = await signUp();
 

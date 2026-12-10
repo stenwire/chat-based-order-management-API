@@ -258,6 +258,7 @@ The e2e tests use their own database (your database name plus `_test`, migrated 
 - `GET /chatrooms/:id` is limited to the room's customer and admins.
 - `POST /auth/logout` requires an access token and works; it used to fail with `500`.
 - `POST /auth/refresh` is authenticated by the refresh token in the body alone, so it works after the access token expires; after logout it returns `401` instead of `500`.
+- Refresh token rotation works: only the most recently issued refresh token is accepted. Before, bcrypt compared only the first 72 bytes, which all of a user's refresh tokens share, so any unexpired old token still worked.
 - Chat sockets disconnect when their access token expires, unless the client sends a fresh one with `reauthenticate`.
 - CI runs lint, build, unit and e2e tests. The e2e tests use their own database and RabbitMQ vhost, and the API applies migrations on startup.
 
@@ -273,6 +274,7 @@ Changes that existing clients must adapt to:
 - **Unassigned rooms.** `chatRoom.adminId` can now be `null`, when no admin existed at order creation. Order creation no longer fails with `403` when there are no admins.
 - **Reading a chat room.** `GET /api/v1/chatrooms/:id` returns `403` unless the caller is the room's customer or an admin; before, any signed-in user could read any room and its messages.
 - **Socket sessions expire.** A connected socket is disconnected, after an `error` event with `Access token expired`, when the token it connected with expires (15 minutes by default). Clients that stay connected longer must send a fresh token with `reauthenticate`, or reconnect.
+- **Refresh tokens issued before this change stop working.** They were stored as bcrypt hashes and are now stored as SHA-256 hashes, so `/auth/refresh` returns `401` for them; users sign in again once.
 - **Chat history and message IDs.** `message` requires a `clientMessageId`. `chatHistory` is now `{ messages, hasMore, nextBefore }` with only the latest 50 messages instead of a bare array of the whole history; use `loadHistory` or `GET /api/v1/chatrooms/:id/messages` for older ones.
 
 ## Why did I use Docker and Makefile

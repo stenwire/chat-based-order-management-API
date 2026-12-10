@@ -10,6 +10,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { SignUpDto, SignInDto } from './dto/auth.dto';
 import * as bcrypt from 'bcrypt';
 import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'crypto';
+import { hashRefreshToken, refreshTokenMatches } from './refresh-token-hash';
 
 @Injectable()
 export class AuthService {
@@ -109,13 +111,8 @@ export class AuthService {
       throw new UnauthorizedException('Access Denied');
     }
 
-    // Verify refresh token
-    const refreshTokenMatches = await bcrypt.compare(
-      refreshToken,
-      user.refreshToken,
-    );
-
-    if (!refreshTokenMatches) {
+    // Only the latest token matches, so a rotated-out one is refused.
+    if (!refreshTokenMatches(refreshToken, user.refreshToken)) {
       throw new UnauthorizedException('Access Denied');
     }
 
@@ -133,10 +130,9 @@ export class AuthService {
   }
 
   private async updateRefreshToken(userId: string, refreshToken: string) {
-    const hashedRefreshToken = await bcrypt.hash(refreshToken, 10);
     await this.prisma.user.update({
       where: { id: userId },
-      data: { refreshToken: hashedRefreshToken },
+      data: { refreshToken: hashRefreshToken(refreshToken) },
     });
   }
 
@@ -162,6 +158,8 @@ export class AuthService {
         {
           secret: this.configService.get<string>('JWT_REFRESH_SECRET'),
           expiresIn: '7d',
+          // Without it, two tokens issued in the same second are identical.
+          jwtid: randomUUID(),
         },
       ),
     ]);

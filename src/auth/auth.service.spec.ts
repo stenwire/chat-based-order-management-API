@@ -10,6 +10,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
+import { hashRefreshToken } from './refresh-token-hash';
 
 import { UserRole } from '@prisma/client';
 
@@ -218,7 +219,7 @@ describe('AuthService', () => {
       id: userId,
       email: 'test@example.com',
       role: 'USER',
-      refreshToken: 'hashedRefreshToken',
+      refreshToken: hashRefreshToken(refreshToken),
     };
 
     it('should successfully refresh tokens', async () => {
@@ -230,13 +231,14 @@ describe('AuthService', () => {
       mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
       mockJwtService.signAsync.mockResolvedValueOnce(mockTokens.accessToken);
       mockJwtService.signAsync.mockResolvedValueOnce(mockTokens.refreshToken);
-      jest
-        .spyOn(bcrypt, 'compare')
-        .mockImplementation(() => Promise.resolve(true));
 
       const result = await service.refreshTokens(userId, refreshToken);
 
       expect(result).toEqual(mockTokens);
+      expect(mockPrismaService.user.update).toHaveBeenCalledWith({
+        where: { id: userId },
+        data: { refreshToken: hashRefreshToken('newRefreshToken') },
+      });
     });
 
     it('should throw BadRequestException if userId or refreshToken is missing', async () => {
@@ -269,13 +271,10 @@ describe('AuthService', () => {
 
     it('should throw UnauthorizedException if refresh token is invalid', async () => {
       mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
-      jest
-        .spyOn(bcrypt, 'compare')
-        .mockImplementation(() => Promise.resolve(false));
 
-      await expect(service.refreshTokens(userId, refreshToken)).rejects.toThrow(
-        UnauthorizedException,
-      );
+      await expect(
+        service.refreshTokens(userId, 'rotatedOutRefreshToken'),
+      ).rejects.toThrow(UnauthorizedException);
     });
   });
 
