@@ -10,6 +10,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { SignUpDto, SignInDto } from './dto/auth.dto';
 import * as bcrypt from 'bcrypt';
 import { ConfigService } from '@nestjs/config';
+import { UserRole } from '@prisma/client';
+import { randomUUID } from 'crypto';
+import { hashRefreshToken, refreshTokenMatches } from './refresh-token-hash';
 
 @Injectable()
 export class AuthService {
@@ -38,7 +41,7 @@ export class AuthService {
         email: dto.email,
         password: hash,
         name: dto.name,
-        role: dto.role,
+        role: UserRole.USER,
       },
     });
 
@@ -104,17 +107,13 @@ export class AuthService {
       throw new BadRequestException('Bad request body');
     }
 
-    if (!user) {
+    // A null hash means the user logged out.
+    if (!user?.refreshToken) {
       throw new UnauthorizedException('Access Denied');
     }
 
-    // Verify refresh token
-    const refreshTokenMatches = await bcrypt.compare(
-      refreshToken,
-      user.refreshToken,
-    );
-
-    if (!refreshTokenMatches) {
+    // Only the latest token matches, so a rotated-out one is refused.
+    if (!refreshTokenMatches(refreshToken, user.refreshToken)) {
       throw new UnauthorizedException('Access Denied');
     }
 
@@ -132,10 +131,9 @@ export class AuthService {
   }
 
   private async updateRefreshToken(userId: string, refreshToken: string) {
-    const hashedRefreshToken = await bcrypt.hash(refreshToken, 10);
     await this.prisma.user.update({
       where: { id: userId },
-      data: { refreshToken: hashedRefreshToken },
+      data: { refreshToken: hashRefreshToken(refreshToken) },
     });
   }
 
@@ -149,7 +147,9 @@ export class AuthService {
         },
         {
           secret: this.configService.get<string>('JWT_ACCESS_SECRET'),
-          expiresIn: '120m',
+          expiresIn: this.configService.getOrThrow<string>(
+            'jwt.accessExpiresIn',
+          ),
         },
       ),
       this.jwtService.signAsync(
@@ -160,7 +160,11 @@ export class AuthService {
         },
         {
           secret: this.configService.get<string>('JWT_REFRESH_SECRET'),
-          expiresIn: '7d',
+          expiresIn: this.configService.getOrThrow<string>(
+            'jwt.refreshExpiresIn',
+          ),
+          // Without it, two tokens issued in the same second are identical.
+          jwtid: randomUUID(),
         },
       ),
     ]);

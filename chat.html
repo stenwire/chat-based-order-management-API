@@ -14,8 +14,14 @@
         <div class="auth-container">
             <h2>Connection Details</h2>
             <div class="input-group">
-                <label for="userId">User ID:</label>
-                <input type="text" id="userId" placeholder="Enter your user ID">
+                <label for="serverUrl">Server URL:</label>
+                <input type="url" id="serverUrl" placeholder="http://localhost:3000">
+                <small>Defaults to the <code>?server=</code> query parameter, e.g. <code>chat.html?server=http://localhost:3001</code>.</small>
+            </div>
+            <div class="input-group">
+                <label for="accessToken">Access token:</label>
+                <input type="text" id="accessToken" placeholder="Paste the accessToken from /auth/signin">
+                <small>Before the token expires, paste a fresh one here and press Reauthenticate to stay connected.</small>
             </div>
             <div class="input-group">
                 <label for="orderId">Order ID:</label>
@@ -23,6 +29,7 @@
             </div>
             <button id="connectBtn">Connect</button>
             <button id="disconnectBtn" disabled>Disconnect</button>
+            <button id="reauthBtn" disabled>Reauthenticate</button>
             <div id="connectionStatus" class="status disconnected">
                 Disconnected
             </div>
@@ -30,6 +37,7 @@
 
         <div class="chat-container">
             <h2>Chat Room</h2>
+            <button id="loadOlderBtn" type="button" disabled>Load older messages</button>
             <div id="messageContainer"></div>
             
             <form id="messageForm">
@@ -58,21 +66,62 @@
         const closingSummary = document.getElementById('closingSummary');
         const connectBtn = document.getElementById('connectBtn');
         const disconnectBtn = document.getElementById('disconnectBtn');
+        const reauthBtn = document.getElementById('reauthBtn');
         const connectionStatus = document.getElementById('connectionStatus');
+        const serverUrlInput = document.getElementById('serverUrl');
+        serverUrlInput.value = new URLSearchParams(location.search).get('server') || 'http://localhost:3000';
         const sendMessageBtn = messageForm.querySelector('button');
+        const loadOlderBtn = document.getElementById('loadOlderBtn');
+        let nextBefore = null;
+        let tokenExpiresAt = null;
+        let expiryWarningTimer = null;
+        const EXPIRY_WARNING_MS = 60_000;
+
+        // Read client-side only for display; the server verifies the token
+        function decodeToken(token) {
+            return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+        }
+
+        function setTokenExpiry(expiresAt) {
+            tokenExpiresAt = expiresAt;
+            clearTimeout(expiryWarningTimer);
+            renderConnectionStatus();
+            if (!expiresAt) return;
+            expiryWarningTimer = setTimeout(() => {
+                addMessage('Your access token expires in under a minute. Paste a fresh one and press Reauthenticate to stay connected.', true);
+            }, Math.max(expiresAt - Date.now() - EXPIRY_WARNING_MS, 0));
+        }
+
+        function renderConnectionStatus() {
+            const connected = Boolean(socket?.connected);
+            const expiry = connected && tokenExpiresAt
+                ? ` (session expires at ${new Date(tokenExpiresAt).toLocaleTimeString()})`
+                : '';
+            connectionStatus.textContent = (connected ? 'Connected' : 'Disconnected') + expiry;
+        }
+
+        // Only the latest page arrives on connect; older pages load on demand
+        function setNextBefore(cursor) {
+            nextBefore = cursor;
+            loadOlderBtn.disabled = !cursor;
+        }
 
         // Update connection status UI
         function updateConnectionStatus(connected) {
-            connectionStatus.textContent = connected ? 'Connected' : 'Disconnected';
             connectionStatus.className = `status ${connected ? 'connected' : 'disconnected'}`;
             connectBtn.disabled = connected;
             disconnectBtn.disabled = !connected;
+            reauthBtn.disabled = !connected;
+            serverUrlInput.disabled = connected;
+            if (!connected) setTokenExpiry(null);
+            renderConnectionStatus();
             sendMessageBtn.disabled = !connected;
             messageInput.disabled = !connected;
+            if (!connected) setNextBefore(null);
         }
 
         // Add message to the UI
-        function addMessage(message, isSystem = false) {
+        function addMessage(message, isSystem = false, prepend = false) {
             const messageDiv = document.createElement('div');
             messageDiv.className = `message ${isSystem ? 'system' : (message.userId === socket?.userId ? 'sent' : 'received')}`;
             
@@ -92,37 +141,49 @@
             messageDiv.appendChild(content);
             messageDiv.appendChild(timestamp);
             
+            if (prepend) {
+                messageContainer.prepend(messageDiv);
+                return;
+            }
             messageContainer.appendChild(messageDiv);
             messageContainer.scrollTop = messageContainer.scrollHeight;
         }
 
         // Connect button handler
         connectBtn.addEventListener('click', () => {
-            const userId = document.getElementById('userId').value;
-            const orderId = document.getElementById('orderId').value;
+            const token = document.getElementById('accessToken').value.trim();
+            const orderId = document.getElementById('orderId').value.trim();
             
-            if (!userId || !orderId) {
-                alert('Please enter both user ID and chat room ID');
+            if (!token || !orderId) {
+                alert('Please enter both an access token and an order ID');
                 return;
             }
 
-            // Connect to WebSocket with query parameters
-            socket = io('http://localhost:3000', {
-                path: '/api/v1/chat',
-                query: {
-                    uid: userId,
-                    oid: orderId
-                }
-            });
-            
+            let serverUrl;
+            try {
+                serverUrl = new URL(serverUrlInput.value.trim());
+                if (!['http:', 'https:'].includes(serverUrl.protocol)) throw new Error();
+            } catch {
+                alert('Please enter a server URL such as http://localhost:3000');
+                return;
+            }
 
-            // Store userId for message display
-            socket.userId = userId;
+            // The server takes identity from the token; oid only selects the room
+            socket = io(serverUrl.origin, {
+                path: '/api/v1/chat',
+                auth: { token },
+                query: { oid: orderId }
+            });
+
+            // Used only to style our own messages; the server never trusts it
+            const claims = decodeToken(token);
+            socket.userId = claims.sub;
 
             // Connection event handlers
             socket.on('connect', () => {
                 console.log('Connected to socket');
                 updateConnectionStatus(true);
+                setTokenExpiry(claims.exp ? claims.exp * 1000 : null);
             });
 
             socket.on('disconnect', () => {
@@ -136,9 +197,10 @@
                 socket.disconnect();
             });
 
-            socket.on('chatHistory', (messages) => {
+            socket.on('chatHistory', (page) => {
                 messageContainer.innerHTML = '';
-                messages.forEach(message => addMessage(message));
+                page.messages.forEach(message => addMessage(message));
+                setNextBefore(page.nextBefore);
             });
 
             socket.on('message', (message) => {
@@ -160,6 +222,22 @@
             }
         });
 
+        reauthBtn.addEventListener('click', () => {
+            const token = document.getElementById('accessToken').value.trim();
+            if (!socket || !token) return;
+
+            socket.emit('reauthenticate', { token }, (response) => {
+                if (!response.success) {
+                    return alert('Failed to reauthenticate: ' + response.error);
+                }
+                const expiresAt = response.expiresAt ? Date.parse(response.expiresAt) : null;
+                setTokenExpiry(expiresAt);
+                addMessage(expiresAt
+                    ? `Session extended until ${new Date(expiresAt).toLocaleTimeString()}`
+                    : 'Session extended', true);
+            });
+        });
+
         // Message form handler
         messageForm.addEventListener('submit', (e) => {
             e.preventDefault();
@@ -167,14 +245,35 @@
             
             if (!content) return;
 
-            socket.emit('message', content, (response) => {
-                if (!response.success) {
-                    console.error('Failed to send message:', response.error);
-                    alert('Failed to send message: ' + response.error);
-                }
-            });
+            // Reusing the same clientMessageId makes a retry safe: the server
+            // returns the stored message instead of saving a duplicate
+            const clientMessageId = crypto.randomUUID();
+            const send = (attempt) => {
+                socket.timeout(5000).emit('message', { content, clientMessageId }, (err, response) => {
+                    if (err) {
+                        if (attempt < 3) return send(attempt + 1);
+                        return alert('Failed to send message: no response from server');
+                    }
+                    if (!response.success) {
+                        console.error('Failed to send message:', response.error);
+                        alert('Failed to send message: ' + response.error);
+                    }
+                });
+            };
+            send(1);
 
             messageInput.value = '';
+        });
+
+        loadOlderBtn.addEventListener('click', () => {
+            if (!socket || !nextBefore) return;
+            socket.emit('loadHistory', { before: nextBefore }, (response) => {
+                if (!response.success) {
+                    return alert('Failed to load history: ' + response.error);
+                }
+                [...response.messages].reverse().forEach(message => addMessage(message, false, true));
+                setNextBefore(response.nextBefore);
+            });
         });
 
         // Close chat form handler
@@ -184,7 +283,7 @@
             
             if (!summary) return;
 
-            socket.emit('closeChat', summary, (response) => {
+            socket.emit('closeChat', { closingSummary: summary }, (response) => {
                 if (!response.success) {
                     console.error('Failed to close chat:', response.error);
                     alert('Failed to close chat: ' + response.error);

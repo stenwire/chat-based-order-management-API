@@ -7,7 +7,6 @@ import {
   IsNotEmpty,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { OrderStatus } from '@prisma/client';
 import { JsonValue } from 'type-fest';
 
 export class CreateOrderDto {
@@ -30,11 +29,4 @@ export class CreateOrderDto {
   @IsOptional()
   @IsObject()
   metadata?: JsonValue;
-
-  @ApiProperty({ enum: OrderStatus })
-  @IsOptional()
-  status?: OrderStatus;
-
-  @IsOptional()
-  id?: string;
 }

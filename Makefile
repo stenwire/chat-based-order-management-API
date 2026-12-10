@@ -1,4 +1,4 @@
-.PHONY: install build dev docker-build docker-up docker-down prisma-generate prisma-migrate
+.PHONY: install build dev docker-build docker-up docker-down docker-scale-up prisma-generate prisma-migrate create-admin
 
 compose_service = api
 
@@ -33,6 +33,15 @@ init-docker-up:
 
 docker-down:
 	docker-compose down
+
+# Two API instances behind nginx on :8080 (also :3001 and :3002)
+docker-scale-up:
+	docker-compose --profile scale up --build
+
+# Create an admin, or promote an existing user:
+#   make create-admin email=boss@example.com name="Boss" password=...
+create-admin:
+	docker-compose exec -e ADMIN_EMAIL="$(email)" -e ADMIN_NAME="$(name)" -e ADMIN_PASSWORD="$(password)" ${compose_service} npm run -s create-admin
 
 prisma-migrate:
 	docker-compose exec ${compose_service} npx prisma migrate dev

@@ -39,7 +39,7 @@ export class FindOrderDto {
     userId: string;
     closingSummary?: string;
     orderId: string;
-    adminId: string;
+    adminId: string | null;
   };
 
   @ApiPropertyOptional()

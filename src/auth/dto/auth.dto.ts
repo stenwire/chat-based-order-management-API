@@ -1,12 +1,15 @@
 import { UserRole } from '@prisma/client';
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsNotEmpty,
   IsString,
   IsEmail,
-  IsEnum,
+  IsIn,
+  IsOptional,
   MinLength,
 } from 'class-validator';
+
+export const MIN_PASSWORD_LENGTH = 8;
 
 export class SignUpDto {
   @ApiProperty()
@@ -16,7 +19,7 @@ export class SignUpDto {
 
   @ApiProperty()
   @IsString()
-  @MinLength(8)
+  @MinLength(MIN_PASSWORD_LENGTH)
   @IsNotEmpty()
   password: string;
 
@@ -25,9 +28,14 @@ export class SignUpDto {
   @IsNotEmpty()
   name: string;
 
-  @ApiProperty({ enum: UserRole, default: UserRole.USER })
-  @IsEnum(UserRole)
-  role: UserRole;
+  // Accepted for older clients; admins are created with `make create-admin`.
+  @ApiPropertyOptional({ enum: [UserRole.USER], default: UserRole.USER })
+  @IsOptional()
+  @IsIn([UserRole.USER], {
+    message:
+      'Only USER accounts can sign up; admins are created on the server with make create-admin',
+  })
+  role?: UserRole;
 }
 
 export class SignInDto {

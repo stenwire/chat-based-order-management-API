@@ -51,7 +51,6 @@ temp
 
 # Prisma
 prisma/*.db
-prisma/migrations
 
 # Misc
 .husky

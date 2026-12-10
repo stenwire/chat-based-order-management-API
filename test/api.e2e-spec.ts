@@ -1,10 +1,10 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication, ValidationPipe, HttpStatus } from '@nestjs/common';
+import { INestApplication, HttpStatus } from '@nestjs/common';
 import * as request from 'supertest';
-import { AppModule } from '../src/app.module';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { UserRole, ChatRoomStatus, OrderStatus } from '@prisma/client';
 import { JwtService } from '@nestjs/jwt';
+import { API, cleanDatabase as wipe, createTestApp } from './support';
+import { createOrPromoteAdmin } from '../src/auth/admin-accounts';
 
 // Test data interfaces for better type safety
 interface TestUser {
@@ -61,26 +61,10 @@ describe('E2E Tests', () => {
     };
   };
 
-  const cleanDatabase = async () => {
-    await prisma.message.deleteMany();
-    await prisma.chatRoom.deleteMany();
-    await prisma.order.deleteMany();
-    await prisma.user.deleteMany();
-  };
+  const cleanDatabase = () => wipe(prisma);
 
   beforeAll(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(new ValidationPipe());
-
-    prisma = app.get(PrismaService);
-    jwtService = app.get(JwtService);
-
-    await app.init();
-    await app.listen(3333);
+    ({ app, prisma, jwt: jwtService } = await createTestApp());
 
     // Clean database before tests
     await cleanDatabase();
@@ -115,7 +99,7 @@ describe('E2E Tests', () => {
   });
 
   describe('Auth Flow', () => {
-    const authEndpoint = '/auth';
+    const authEndpoint = `${API}/auth`;
 
     it('should register a new user', async () => {
       const response = await request(app.getHttpServer())
@@ -134,6 +118,40 @@ describe('E2E Tests', () => {
       });
     });
 
+    it('refuses to sign up as an admin', async () => {
+      const response = await request(app.getHttpServer())
+        .post(`${authEndpoint}/signup`)
+        .send({
+          email: 'wannabe-admin@example.com',
+          password: 'password123',
+          name: 'Wannabe',
+          role: UserRole.ADMIN,
+        })
+        .expect(HttpStatus.BAD_REQUEST);
+
+      expect(response.body.message).toEqual([
+        expect.stringContaining('Only USER accounts can sign up'),
+      ]);
+      expect(
+        await prisma.user.findUnique({
+          where: { email: 'wannabe-admin@example.com' },
+        }),
+      ).toBeNull();
+    });
+
+    it('signs up as a USER when no role is given', async () => {
+      const { body } = await request(app.getHttpServer())
+        .post(`${authEndpoint}/signup`)
+        .send({
+          email: 'no-role@example.com',
+          password: 'password123',
+          name: 'No Role',
+        })
+        .expect(HttpStatus.CREATED);
+
+      expect(jwtService.decode(body.accessToken).role).toBe(UserRole.USER);
+    });
+
     it('should sign in user', async () => {
       const response = await request(app.getHttpServer())
         .post(`${authEndpoint}/signin`)
@@ -149,6 +167,29 @@ describe('E2E Tests', () => {
       });
     });
 
+    it('logs out the signed-in user and revokes their refresh token', async () => {
+      const { body } = await request(app.getHttpServer())
+        .post(`${authEndpoint}/signin`)
+        .send({ email: 'newuser@example.com', password: 'password123' })
+        .expect(HttpStatus.CREATED);
+
+      await request(app.getHttpServer())
+        .post(`${authEndpoint}/logout`)
+        .set('Authorization', `Bearer ${body.accessToken}`)
+        .expect(HttpStatus.OK);
+
+      const user = await prisma.user.findUnique({
+        where: { email: 'newuser@example.com' },
+      });
+      expect(user.refreshToken).toBeNull();
+    });
+
+    it('rejects logout without an access token', () => {
+      return request(app.getHttpServer())
+        .post(`${authEndpoint}/logout`)
+        .expect(HttpStatus.UNAUTHORIZED);
+    });
+
     it('should get current user', async () => {
       const response = await request(app.getHttpServer())
         .get(`${authEndpoint}/me`)
@@ -162,8 +203,96 @@ describe('E2E Tests', () => {
     });
   });
 
+  describe('Token refresh', () => {
+    const authEndpoint = `${API}/auth`;
+    let email = 0;
+
+    const signUp = async () => {
+      const { body } = await request(app.getHttpServer())
+        .post(`${authEndpoint}/signup`)
+        .send({
+          email: `refresh-${++email}@example.com`,
+          password: 'password123',
+          name: 'Refresh User',
+          role: UserRole.USER,
+        })
+        .expect(HttpStatus.CREATED);
+      return body as { accessToken: string; refreshToken: string };
+    };
+
+    const refresh = (body: object) =>
+      request(app.getHttpServer()).post(`${authEndpoint}/refresh`).send(body);
+
+    it('issues new tokens for the refresh token alone, without an access token', async () => {
+      const { refreshToken } = await signUp();
+
+      const { body } = await refresh({ refreshToken }).expect(
+        HttpStatus.CREATED,
+      );
+
+      expect(body).toMatchObject({
+        accessToken: expect.any(String),
+        refreshToken: expect.any(String),
+      });
+      await request(app.getHttpServer())
+        .get(`${authEndpoint}/me`)
+        .set('Authorization', `Bearer ${body.accessToken}`)
+        .expect(HttpStatus.OK);
+    });
+
+    it('issues access tokens for 15 minutes and refresh tokens for 7 days', async () => {
+      const lifetime = (token: string) => {
+        const { iat, exp } = jwtService.decode(token);
+        return exp - iat;
+      };
+      const signedUp = await signUp();
+      const { body: refreshed } = await refresh({
+        refreshToken: signedUp.refreshToken,
+      }).expect(HttpStatus.CREATED);
+
+      expect(lifetime(signedUp.accessToken)).toBe(15 * 60);
+      expect(lifetime(refreshed.accessToken)).toBe(15 * 60);
+      expect(lifetime(signedUp.refreshToken)).toBe(7 * 24 * 60 * 60);
+      expect(lifetime(refreshed.refreshToken)).toBe(7 * 24 * 60 * 60);
+    });
+
+    it('rejects a refresh token once it has been rotated out', async () => {
+      const { refreshToken: first } = await signUp();
+      const { body } = await refresh({ refreshToken: first }).expect(
+        HttpStatus.CREATED,
+      );
+
+      await refresh({ refreshToken: first }).expect(HttpStatus.UNAUTHORIZED);
+      await refresh({ refreshToken: body.refreshToken }).expect(
+        HttpStatus.CREATED,
+      );
+    });
+
+    it('rejects an access token sent as the refresh token', async () => {
+      const { accessToken } = await signUp();
+
+      await refresh({ refreshToken: accessToken }).expect(
+        HttpStatus.UNAUTHORIZED,
+      );
+    });
+
+    it('rejects a request without a refresh token', async () => {
+      await refresh({}).expect(HttpStatus.UNAUTHORIZED);
+    });
+
+    it('rejects the refresh token after logout', async () => {
+      const { accessToken, refreshToken } = await signUp();
+      await request(app.getHttpServer())
+        .post(`${authEndpoint}/logout`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(HttpStatus.OK);
+
+      await refresh({ refreshToken }).expect(HttpStatus.UNAUTHORIZED);
+    });
+  });
+
   describe('Orders Flow', () => {
-    const ordersEndpoint = '/orders';
+    const ordersEndpoint = `${API}/orders`;
 
     const createTestOrder = async (token: string) => {
       const response = await request(app.getHttpServer())
@@ -262,7 +391,7 @@ describe('E2E Tests', () => {
   });
 
   describe('ChatRooms Flow', () => {
-    const chatRoomsEndpoint = '/chatrooms';
+    const chatRoomsEndpoint = `${API}/chatrooms`;
 
     beforeAll(async () => {
       const chatRoom2 = await prisma.chatRoom.findUnique({
@@ -286,6 +415,32 @@ describe('E2E Tests', () => {
         .get(`${chatRoomsEndpoint}/non-existent-id`)
         .set('Authorization', `Bearer ${testData.users.regular.token}`)
         .expect(HttpStatus.NOT_FOUND);
+    });
+
+    it("lets the room's customer read it by ID", async () => {
+      const response = await request(app.getHttpServer())
+        .get(`${chatRoomsEndpoint}/${testData.chatRooms.second}`)
+        .set('Authorization', `Bearer ${testData.users.regular.token}`)
+        .expect(HttpStatus.OK);
+
+      expect(response.body).toMatchObject({
+        id: testData.chatRooms.second,
+        orderId: testData.orders.second,
+      });
+    });
+
+    it('lets an admin read a room by ID', () => {
+      return request(app.getHttpServer())
+        .get(`${chatRoomsEndpoint}/${testData.chatRooms.second}`)
+        .set('Authorization', `Bearer ${testData.users.admin.token}`)
+        .expect(HttpStatus.OK);
+    });
+
+    it('forbids another user from reading a room by ID', () => {
+      return request(app.getHttpServer())
+        .get(`${chatRoomsEndpoint}/${testData.chatRooms.second}`)
+        .set('Authorization', `Bearer ${testData.users.regular2.token}`)
+        .expect(HttpStatus.FORBIDDEN);
     });
 
     it('should get chat room by order ID', async () => {
@@ -328,6 +483,58 @@ describe('E2E Tests', () => {
         status: ChatRoomStatus.CLOSED,
         closingSummary: 'Chat completed successfully',
       });
+    });
+  });
+
+  // Last: the admins created here would take new orders from testData's admin.
+  describe('Admin accounts', () => {
+    const signIn = async (email: string) => {
+      const { body } = await request(app.getHttpServer())
+        .post(`${API}/auth/signin`)
+        .send({ email, password: 'password123' })
+        .expect(HttpStatus.CREATED);
+      return body.accessToken as string;
+    };
+
+    const listRooms = (token: string) =>
+      request(app.getHttpServer())
+        .get(`${API}/chatrooms`)
+        .set('Authorization', `Bearer ${token}`);
+
+    it('creates an admin who can use admin endpoints', async () => {
+      const { outcome } = await createOrPromoteAdmin(prisma, {
+        email: 'created-admin@example.com',
+        name: 'Created Admin',
+        password: 'password123',
+      });
+
+      expect(outcome).toBe('created');
+      await listRooms(await signIn('created-admin@example.com')).expect(
+        HttpStatus.OK,
+      );
+    });
+
+    it('promotes a signed-up user, who gets admin access after signing in again', async () => {
+      await request(app.getHttpServer())
+        .post(`${API}/auth/signup`)
+        .send({
+          email: 'promoted@example.com',
+          password: 'password123',
+          name: 'Promoted',
+        })
+        .expect(HttpStatus.CREATED);
+      await listRooms(await signIn('promoted@example.com')).expect(
+        HttpStatus.FORBIDDEN,
+      );
+
+      const { outcome } = await createOrPromoteAdmin(prisma, {
+        email: 'promoted@example.com',
+      });
+
+      expect(outcome).toBe('promoted');
+      await listRooms(await signIn('promoted@example.com')).expect(
+        HttpStatus.OK,
+      );
     });
   });
 });
