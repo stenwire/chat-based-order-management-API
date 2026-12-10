@@ -16,6 +16,7 @@
             <div class="input-group">
                 <label for="accessToken">Access token:</label>
                 <input type="text" id="accessToken" placeholder="Paste the accessToken from /auth/signin">
+                <small>Before the token expires, paste a fresh one here and press Reauthenticate to stay connected.</small>
             </div>
             <div class="input-group">
                 <label for="orderId">Order ID:</label>
@@ -23,6 +24,7 @@
             </div>
             <button id="connectBtn">Connect</button>
             <button id="disconnectBtn" disabled>Disconnect</button>
+            <button id="reauthBtn" disabled>Reauthenticate</button>
             <div id="connectionStatus" class="status disconnected">
                 Disconnected
             </div>
@@ -59,10 +61,37 @@
         const closingSummary = document.getElementById('closingSummary');
         const connectBtn = document.getElementById('connectBtn');
         const disconnectBtn = document.getElementById('disconnectBtn');
+        const reauthBtn = document.getElementById('reauthBtn');
         const connectionStatus = document.getElementById('connectionStatus');
         const sendMessageBtn = messageForm.querySelector('button');
         const loadOlderBtn = document.getElementById('loadOlderBtn');
         let nextBefore = null;
+        let tokenExpiresAt = null;
+        let expiryWarningTimer = null;
+        const EXPIRY_WARNING_MS = 60_000;
+
+        // Read client-side only for display; the server verifies the token
+        function decodeToken(token) {
+            return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+        }
+
+        function setTokenExpiry(expiresAt) {
+            tokenExpiresAt = expiresAt;
+            clearTimeout(expiryWarningTimer);
+            renderConnectionStatus();
+            if (!expiresAt) return;
+            expiryWarningTimer = setTimeout(() => {
+                addMessage('Your access token expires in under a minute. Paste a fresh one and press Reauthenticate to stay connected.', true);
+            }, Math.max(expiresAt - Date.now() - EXPIRY_WARNING_MS, 0));
+        }
+
+        function renderConnectionStatus() {
+            const connected = Boolean(socket?.connected);
+            const expiry = connected && tokenExpiresAt
+                ? ` (session expires at ${new Date(tokenExpiresAt).toLocaleTimeString()})`
+                : '';
+            connectionStatus.textContent = (connected ? 'Connected' : 'Disconnected') + expiry;
+        }
 
         // Only the latest page arrives on connect; older pages load on demand
         function setNextBefore(cursor) {
@@ -72,10 +101,12 @@
 
         // Update connection status UI
         function updateConnectionStatus(connected) {
-            connectionStatus.textContent = connected ? 'Connected' : 'Disconnected';
             connectionStatus.className = `status ${connected ? 'connected' : 'disconnected'}`;
             connectBtn.disabled = connected;
             disconnectBtn.disabled = !connected;
+            reauthBtn.disabled = !connected;
+            if (!connected) setTokenExpiry(null);
+            renderConnectionStatus();
             sendMessageBtn.disabled = !connected;
             messageInput.disabled = !connected;
             if (!connected) setNextBefore(null);
@@ -128,12 +159,14 @@
             });
 
             // Used only to style our own messages; the server never trusts it
-            socket.userId = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).sub;
+            const claims = decodeToken(token);
+            socket.userId = claims.sub;
 
             // Connection event handlers
             socket.on('connect', () => {
                 console.log('Connected to socket');
                 updateConnectionStatus(true);
+                setTokenExpiry(claims.exp ? claims.exp * 1000 : null);
             });
 
             socket.on('disconnect', () => {
@@ -170,6 +203,22 @@
                 socket.disconnect();
                 socket = null;
             }
+        });
+
+        reauthBtn.addEventListener('click', () => {
+            const token = document.getElementById('accessToken').value.trim();
+            if (!socket || !token) return;
+
+            socket.emit('reauthenticate', { token }, (response) => {
+                if (!response.success) {
+                    return alert('Failed to reauthenticate: ' + response.error);
+                }
+                const expiresAt = response.expiresAt ? Date.parse(response.expiresAt) : null;
+                setTokenExpiry(expiresAt);
+                addMessage(expiresAt
+                    ? `Session extended until ${new Date(expiresAt).toLocaleTimeString()}`
+                    : 'Session extended', true);
+            });
         });
 
         // Message form handler
