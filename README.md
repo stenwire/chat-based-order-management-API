@@ -273,7 +273,7 @@ Changes that existing clients must adapt to:
 - **Socket payloads.** `message` now takes `{ content }` and `closeChat` takes `{ closingSummary }` instead of a bare string. Failures are always acked as `{ success: false, error }`, and unexpected server errors are reported as `Internal server error` instead of the raw error text.
 - **Unassigned rooms.** `chatRoom.adminId` can now be `null`, when no admin existed at order creation. Order creation no longer fails with `403` when there are no admins.
 - **Reading a chat room.** `GET /api/v1/chatrooms/:id` returns `403` unless the caller is the room's customer or an admin; before, any signed-in user could read any room and its messages.
-- **Socket sessions expire.** A connected socket is disconnected, after an `error` event with `Access token expired`, when the token it connected with expires (15 minutes by default). Clients that stay connected longer must send a fresh token with `reauthenticate`, or reconnect.
+- **Socket sessions expire.** A connected socket is disconnected, after an `error` event with `Access token expired`, when the token it connected with expires (access tokens from sign-in and refresh last 2 hours). Clients that stay connected longer must send a fresh token with `reauthenticate`, or reconnect.
 - **Refresh tokens issued before this change stop working.** They were stored as bcrypt hashes and are now stored as SHA-256 hashes, so `/auth/refresh` returns `401` for them; users sign in again once.
 - **Chat history and message IDs.** `message` requires a `clientMessageId`. `chatHistory` is now `{ messages, hasMore, nextBefore }` with only the latest 50 messages instead of a bare array of the whole history; use `loadHistory` or `GET /api/v1/chatrooms/:id/messages` for older ones.
 
