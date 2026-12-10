@@ -132,6 +132,29 @@ describe('E2E Tests', () => {
       });
     });
 
+    it('logs out the signed-in user and revokes their refresh token', async () => {
+      const { body } = await request(app.getHttpServer())
+        .post(`${authEndpoint}/signin`)
+        .send({ email: 'newuser@example.com', password: 'password123' })
+        .expect(HttpStatus.CREATED);
+
+      await request(app.getHttpServer())
+        .post(`${authEndpoint}/logout`)
+        .set('Authorization', `Bearer ${body.accessToken}`)
+        .expect(HttpStatus.OK);
+
+      const user = await prisma.user.findUnique({
+        where: { email: 'newuser@example.com' },
+      });
+      expect(user.refreshToken).toBeNull();
+    });
+
+    it('rejects logout without an access token', () => {
+      return request(app.getHttpServer())
+        .post(`${authEndpoint}/logout`)
+        .expect(HttpStatus.UNAUTHORIZED);
+    });
+
     it('should get current user', async () => {
       const response = await request(app.getHttpServer())
         .get(`${authEndpoint}/me`)

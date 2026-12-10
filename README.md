@@ -254,6 +254,7 @@ The e2e tests use their own database (your database name plus `_test`, migrated 
 - Socket.IO uses Redis to work across instances, with a Compose profile that runs two instances behind nginx.
 - Message sends are idempotent through `clientMessageId`, and chat history is paginated.
 - `GET /chatrooms/:id` is limited to the room's customer and admins.
+- `POST /auth/logout` requires an access token and works; it used to fail with `500`.
 - CI runs lint, build, unit and e2e tests. The e2e tests use their own database and RabbitMQ vhost, and the API applies migrations on startup.
 
 ### Breaking changes

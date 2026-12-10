@@ -4,6 +4,7 @@ import {
   Body,
   UseGuards,
   Get,
+  HttpCode,
   HttpStatus,
 } from '@nestjs/common';
 import { AuthService } from './auth.service';
@@ -72,11 +73,15 @@ export class AuthController {
   }
 
   @Post('logout')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'LogOut a user' })
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
   @ApiResponse({
     status: HttpStatus.OK,
     description: 'User successfully logged out',
   })
+  @ApiResponse({ status: HttpStatus.UNAUTHORIZED, description: 'Unauthorized' })
   async logout(@GetCurrentUser('id') userId: string) {
     return this.authService.logout(userId);
   }
