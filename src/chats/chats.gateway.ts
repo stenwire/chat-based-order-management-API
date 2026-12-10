@@ -3,6 +3,7 @@ import {
   WebSocketServer,
   SubscribeMessage,
   OnGatewayConnection,
+  OnGatewayDisconnect,
   ConnectedSocket,
   MessageBody,
 } from '@nestjs/websockets';
@@ -15,6 +16,7 @@ import { AuthUser } from '../auth/jwt-payload';
 import { SendMessageDto } from './dto/send-message.dto';
 import { CloseChatDto } from './dto/close-chat.dto';
 import { HistoryQueryDto } from './dto/history-query.dto';
+import { ReauthenticateDto } from './dto/reauthenticate.dto';
 import { SlidingWindowRateLimiter } from './rate-limiter';
 import { WsAckExceptionFilter } from './ws-ack-exception.filter';
 
@@ -24,8 +26,16 @@ interface ChatSession {
 }
 
 type ChatSocket = Socket & {
-  data: Partial<ChatSession> & { messageTimes?: number[] };
+  data: Partial<ChatSession> & {
+    messageTimes?: number[];
+    tokenExpiresAt?: number | null;
+  };
 };
+
+export const TOKEN_EXPIRED_MESSAGE = 'Access token expired';
+
+// setTimeout overflows past this and would fire immediately.
+const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
 
 export const MESSAGE_RATE_LIMIT = { limit: 10, windowMs: 10_000 };
 
@@ -51,7 +61,7 @@ export function extractHandshakeToken(client: Socket): string | undefined {
 })
 @UseFilters(new WsAckExceptionFilter())
 @UsePipes(new ValidationPipe({ whitelist: true, transform: true }))
-export class ChatsGateway implements OnGatewayConnection {
+export class ChatsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
 
@@ -59,6 +69,9 @@ export class ChatsGateway implements OnGatewayConnection {
     MESSAGE_RATE_LIMIT.limit,
     MESSAGE_RATE_LIMIT.windowMs,
   );
+
+  // Kept out of socket.data, which the Redis adapter may serialize.
+  private readonly expiryTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(
     private readonly chatsService: ChatsService,
@@ -72,7 +85,7 @@ export class ChatsGateway implements OnGatewayConnection {
         throw new WsException('Missing access token');
       }
 
-      const user = await this.accessTokens.verify(token);
+      const { user, expiresAt } = await this.accessTokens.verify(token);
 
       // `oid` only selects the room; identity always comes from the token.
       const { oid: orderId } = client.handshake.query;
@@ -84,6 +97,7 @@ export class ChatsGateway implements OnGatewayConnection {
 
       client.data.user = user;
       client.data.orderId = orderId;
+      this.scheduleExpiry(client, expiresAt);
       await client.join(roomName(orderId));
 
       // Latest page only; older pages via `loadHistory`.
@@ -95,13 +109,71 @@ export class ChatsGateway implements OnGatewayConnection {
     }
   }
 
+  handleDisconnect(client: ChatSocket) {
+    this.clearExpiry(client);
+  }
+
+  private scheduleExpiry(client: ChatSocket, expiresAt: number | null) {
+    this.clearExpiry(client);
+    client.data.tokenExpiresAt = expiresAt;
+    if (expiresAt === null) {
+      return;
+    }
+
+    const delay = Math.min(
+      Math.max(expiresAt - Date.now(), 0),
+      MAX_TIMER_DELAY_MS,
+    );
+    const timer = setTimeout(() => {
+      if (Date.now() < expiresAt) {
+        this.scheduleExpiry(client, expiresAt);
+        return;
+      }
+      this.expiryTimers.delete(client.id);
+      client.emit('error', { message: TOKEN_EXPIRED_MESSAGE });
+      client.disconnect(true);
+    }, delay);
+    timer.unref?.();
+    this.expiryTimers.set(client.id, timer);
+  }
+
+  private clearExpiry(client: ChatSocket) {
+    clearTimeout(this.expiryTimers.get(client.id));
+    this.expiryTimers.delete(client.id);
+  }
+
   // Messages can arrive while the async handshake check is still running.
   private session(client: ChatSocket): ChatSession {
-    const { user, orderId } = client.data;
+    const { user, orderId, tokenExpiresAt } = client.data;
     if (!user || !orderId) {
       throw new WsException('Not authenticated');
     }
+    // Covers events that race the expiry timer.
+    if (tokenExpiresAt != null && Date.now() >= tokenExpiresAt) {
+      throw new WsException(TOKEN_EXPIRED_MESSAGE);
+    }
     return { user, orderId };
+  }
+
+  // Lets a client swap in a fresh access token without reconnecting.
+  @SubscribeMessage('reauthenticate')
+  async handleReauthenticate(
+    @ConnectedSocket() client: ChatSocket,
+    @MessageBody() { token }: ReauthenticateDto,
+  ) {
+    const current = this.session(client);
+    const { user, expiresAt } = await this.accessTokens.verify(token);
+    if (user.id !== current.user.id) {
+      throw new WsException('Token belongs to a different user');
+    }
+
+    client.data.user = user;
+    this.scheduleExpiry(client, expiresAt);
+
+    return {
+      success: true,
+      expiresAt: expiresAt === null ? null : new Date(expiresAt).toISOString(),
+    };
   }
 
   // Errors from the pipe or the handler are acked by WsAckExceptionFilter.

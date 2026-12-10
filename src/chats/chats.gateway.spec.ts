@@ -6,6 +6,7 @@ import {
   ChatsGateway,
   extractHandshakeToken,
   MESSAGE_RATE_LIMIT,
+  TOKEN_EXPIRED_MESSAGE,
 } from './chats.gateway';
 import { ChatsService } from './chats.service';
 import { AccessTokenService } from '../auth/access-token.service';
@@ -21,7 +22,9 @@ const mockAccessTokens = { verify: jest.fn() };
 
 const owner = { id: 'user1', email: 'u@example.com', role: UserRole.USER };
 
+let nextClientId = 0;
 const makeClient = (handshake: Record<string, unknown> = {}): any => ({
+  id: `socket-${++nextClientId}`,
   handshake: { query: {}, auth: {}, headers: {}, ...handshake },
   data: {},
   join: jest.fn(),
@@ -72,7 +75,10 @@ describe('ChatsGateway', () => {
         auth: { token: 'valid' },
         query: { oid: 'order1', uid: 'spoofed' },
       });
-      mockAccessTokens.verify.mockResolvedValueOnce(owner);
+      mockAccessTokens.verify.mockResolvedValueOnce({
+        user: owner,
+        expiresAt: null,
+      });
       const page = { messages: ['message1'], hasMore: false, nextBefore: null };
       mockChatsService.getHistoryPage.mockResolvedValueOnce(page);
 
@@ -82,7 +88,11 @@ describe('ChatsGateway', () => {
         'order1',
         'user1',
       );
-      expect(client.data).toEqual({ user: owner, orderId: 'order1' });
+      expect(client.data).toEqual({
+        user: owner,
+        orderId: 'order1',
+        tokenExpiresAt: null,
+      });
       expect(client.join).toHaveBeenCalledWith('room:order1');
       expect(mockChatsService.getHistoryPage).toHaveBeenCalledWith({
         orderId: 'order1',
@@ -124,7 +134,10 @@ describe('ChatsGateway', () => {
         auth: { token: 'valid' },
         query: { oid: 'order1' },
       });
-      mockAccessTokens.verify.mockResolvedValueOnce(owner);
+      mockAccessTokens.verify.mockResolvedValueOnce({
+        user: owner,
+        expiresAt: null,
+      });
       mockChatsService.assertCanJoin.mockRejectedValueOnce(
         new ForbiddenException('Access denied'),
       );
@@ -135,6 +148,103 @@ describe('ChatsGateway', () => {
       expect(client.emit).toHaveBeenCalledWith('error', {
         message: 'Access denied',
       });
+      expect(client.disconnect).toHaveBeenCalledWith(true);
+    });
+  });
+
+  describe('token expiry', () => {
+    const connect = async (expiresInMs: number) => {
+      const client = makeClient({
+        auth: { token: 'valid' },
+        query: { oid: 'order1' },
+      });
+      mockAccessTokens.verify.mockResolvedValueOnce({
+        user: owner,
+        expiresAt: Date.now() + expiresInMs,
+      });
+      mockChatsService.getHistoryPage.mockResolvedValueOnce({ messages: [] });
+      await gateway.handleConnection(client);
+      return client;
+    };
+
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('disconnects the socket when its access token expires', async () => {
+      const client = await connect(60_000);
+
+      jest.advanceTimersByTime(59_999);
+      expect(client.disconnect).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(1);
+      expect(client.emit).toHaveBeenCalledWith('error', {
+        message: TOKEN_EXPIRED_MESSAGE,
+      });
+      expect(client.disconnect).toHaveBeenCalledWith(true);
+    });
+
+    it('rejects events once the token has expired', async () => {
+      const client = await connect(1_000);
+      jest.setSystemTime(Date.now() + 1_000);
+
+      await expect(gateway.handleLoadHistory(client, {})).rejects.toThrow(
+        TOKEN_EXPIRED_MESSAGE,
+      );
+    });
+
+    it('stops the timer when the socket disconnects', async () => {
+      const client = await connect(60_000);
+
+      gateway.handleDisconnect(client);
+      jest.advanceTimersByTime(60_000);
+
+      expect(client.disconnect).not.toHaveBeenCalled();
+    });
+
+    it('extends the session with a fresh token for the same user', async () => {
+      const client = await connect(60_000);
+      const expiresAt = Date.now() + 15 * 60_000;
+      mockAccessTokens.verify.mockResolvedValueOnce({
+        user: owner,
+        expiresAt,
+      });
+
+      await expect(
+        gateway.handleReauthenticate(client, { token: 'fresh' }),
+      ).resolves.toEqual({
+        success: true,
+        expiresAt: new Date(expiresAt).toISOString(),
+      });
+
+      jest.advanceTimersByTime(60_000);
+      expect(client.disconnect).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(14 * 60_000);
+      expect(client.disconnect).toHaveBeenCalledWith(true);
+    });
+
+    it("refuses another user's token and keeps the old expiry", async () => {
+      const client = await connect(60_000);
+      mockAccessTokens.verify.mockResolvedValueOnce({
+        user: { ...owner, id: 'someone-else' },
+        expiresAt: Date.now() + 15 * 60_000,
+      });
+
+      await expect(
+        gateway.handleReauthenticate(client, { token: 'other' }),
+      ).rejects.toThrow('Token belongs to a different user');
+      expect(client.data.user).toEqual(owner);
+
+      jest.advanceTimersByTime(60_000);
+      expect(client.disconnect).toHaveBeenCalledWith(true);
+    });
+
+    it('re-arms a timer that would overflow setTimeout', async () => {
+      const client = await connect(2 ** 31 + 5_000);
+
+      jest.advanceTimersByTime(2 ** 31 - 1);
+      expect(client.disconnect).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(5_001);
       expect(client.disconnect).toHaveBeenCalledWith(true);
     });
   });

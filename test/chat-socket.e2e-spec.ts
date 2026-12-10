@@ -176,6 +176,70 @@ describe('Chat socket (e2e)', () => {
     });
   });
 
+  describe('token expiry', () => {
+    const shortLivedToken = (seconds: number) =>
+      signAccessToken(
+        ctx.jwt,
+        {
+          sub: owner.id,
+          email: owner.email,
+          role: owner.role,
+          exp: Math.floor(Date.now() / 1000) + seconds,
+        },
+        {},
+      );
+
+    const sleep = (ms: number) =>
+      new Promise((resolve) => setTimeout(resolve, ms));
+
+    it('disconnects the socket when its access token expires', async () => {
+      const { socket, history } = await connect({
+        orderId,
+        token: shortLivedToken(2),
+      });
+      expect(history).toBeDefined();
+      const expired = new Promise<string>((resolve) =>
+        socket.once('error', (error) => resolve(error.message)),
+      );
+
+      expect(await expired).toBe('Access token expired');
+      await waitForDisconnect(socket);
+    }, 10_000);
+
+    it('keeps the socket open after reauthenticating with a fresh token', async () => {
+      const { socket } = await connect({ orderId, token: shortLivedToken(2) });
+
+      const ack = await socket
+        .timeout(2000)
+        .emitWithAck('reauthenticate', { token: owner.token });
+      expect(ack).toMatchObject({
+        success: true,
+        expiresAt: expect.any(String),
+      });
+
+      await sleep(3000);
+      expect(socket.connected).toBe(true);
+      const sent = await socket.timeout(2000).emitWithAck('message', {
+        content: 'still here',
+        clientMessageId: randomUUID(),
+      });
+      expect(sent.success).toBe(true);
+    }, 10_000);
+
+    it("refuses to reauthenticate with another user's token", async () => {
+      const { socket } = await connect({ orderId, token: owner.token });
+
+      const ack = await socket
+        .timeout(2000)
+        .emitWithAck('reauthenticate', { token: stranger.token });
+
+      expect(ack).toEqual({
+        success: false,
+        error: 'Token belongs to a different user',
+      });
+    });
+  });
+
   describe('message input', () => {
     const send = (socket: Socket, payload: unknown) =>
       socket

@@ -118,7 +118,6 @@ sequenceDiagram
 - Published outbox rows are never deleted; a retention job would be needed in production.
 - Events have no schema versioning.
 - The message rate limit is per socket, so reconnecting resets it; a per-user limit needs a shared counter in Redis.
-- An open socket is not re-checked when its access token expires.
 
 
 ## Requirement:
@@ -191,10 +190,13 @@ Only the order's owner and the room's assigned admin can join. A missing, invali
 | `message` | `{ content, clientMessageId }`: content trimmed, 1 to 2,000 characters; `clientMessageId` 1 to 64 letters, digits, `-` or `_` (e.g. `crypto.randomUUID()`) | `{ success: true, message, duplicate }` |
 | `loadHistory` | `{ before?, limit? }`: `before` is a message ID, `limit` 1 to 50 (default 50) | `{ success: true, messages, hasMore, nextBefore }` |
 | `closeChat` | `{ closingSummary }`, trimmed, 1 to 1,000 characters (assigned admin only) | `{ success: true }` |
+| `reauthenticate` | `{ token }`: a fresh access token for the same user | `{ success: true, expiresAt }` |
 
 Any failure (invalid payload, rate limit, no access) is acked as `{ success: false, error }`. Each socket may send at most 10 messages per 10 seconds.
 
 The server emits `chatHistory` on join with the latest 50 messages (`{ messages, hasMore, nextBefore }`, messages oldest first), `message` for each new message, and `chatClosed` before disconnecting everyone when the chat closes. To load older messages, send `loadHistory` with `before: nextBefore` until `hasMore` is false. `GET /api/v1/chatrooms/:id/messages?before=&limit=` pages the same way over REST, for the order's owner and admins.
+
+A socket's session ends when its access token expires: the server emits `error` with `Access token expired` and disconnects it. To stay connected, refresh the token over REST before then and send it with `reauthenticate`; the session then lasts until the new token expires. A token for a different user is refused and the current session is kept.
 
 Sending is safe to retry: if an ack does not arrive, resend with the same `clientMessageId`. The server stores the message once (the ID is unique per chat room), acks the resend with the stored message and `duplicate: true`, and does not broadcast it again.
 
@@ -255,6 +257,7 @@ The e2e tests use their own database (your database name plus `_test`, migrated 
 - Message sends are idempotent through `clientMessageId`, and chat history is paginated.
 - `GET /chatrooms/:id` is limited to the room's customer and admins.
 - `POST /auth/logout` requires an access token and works; it used to fail with `500`.
+- Chat sockets disconnect when their access token expires, unless the client sends a fresh one with `reauthenticate`.
 - CI runs lint, build, unit and e2e tests. The e2e tests use their own database and RabbitMQ vhost, and the API applies migrations on startup.
 
 ### Breaking changes
@@ -268,6 +271,7 @@ Changes that existing clients must adapt to:
 - **Socket payloads.** `message` now takes `{ content }` and `closeChat` takes `{ closingSummary }` instead of a bare string. Failures are always acked as `{ success: false, error }`, and unexpected server errors are reported as `Internal server error` instead of the raw error text.
 - **Unassigned rooms.** `chatRoom.adminId` can now be `null`, when no admin existed at order creation. Order creation no longer fails with `403` when there are no admins.
 - **Reading a chat room.** `GET /api/v1/chatrooms/:id` returns `403` unless the caller is the room's customer or an admin; before, any signed-in user could read any room and its messages.
+- **Socket sessions expire.** A connected socket is disconnected, after an `error` event with `Access token expired`, when the token it connected with expires (15 minutes by default). Clients that stay connected longer must send a fresh token with `reauthenticate`, or reconnect.
 - **Chat history and message IDs.** `message` requires a `clientMessageId`. `chatHistory` is now `{ messages, hasMore, nextBefore }` with only the latest 50 messages instead of a bare array of the whole history; use `loadHistory` or `GET /api/v1/chatrooms/:id/messages` for older ones.
 
 ## Why did I use Docker and Makefile

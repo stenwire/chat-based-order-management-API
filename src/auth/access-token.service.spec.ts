@@ -16,12 +16,20 @@ describe('AccessTokenService', () => {
   };
 
   it('maps a valid token to the same user shape as the REST guard', async () => {
-    const token = jwt.sign(payload, { secret, expiresIn: '1m' });
+    const exp = Math.floor(Date.now() / 1000) + 60;
+    const token = jwt.sign({ ...payload, exp }, { secret });
 
     await expect(service.verify(token)).resolves.toEqual({
-      id: 'user-1',
-      email: 'u@example.com',
-      role: UserRole.USER,
+      user: { id: 'user-1', email: 'u@example.com', role: UserRole.USER },
+      expiresAt: exp * 1000,
+    });
+  });
+
+  it('reports no expiry for a token without exp', async () => {
+    const token = jwt.sign(payload, { secret });
+
+    await expect(service.verify(token)).resolves.toMatchObject({
+      expiresAt: null,
     });
   });
 
