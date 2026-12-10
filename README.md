@@ -222,7 +222,7 @@ Socket.IO uses the Redis adapter whenever `REDIS_URL` is set (docker-compose set
 $ make docker-scale-up   # docker-compose --profile scale up --build
 ```
 
-This starts two instances of the built image (`api-a` on :3001, `api-b` on :3002) behind nginx on http://localhost:8080. nginx uses `ip_hash` because Socket.IO starts with HTTP long-polling, and every request of a polling session must reach the same instance. To see messages cross instances from one machine, point one client at :3001 and the other at :3002.
+This starts two instances of the built image (`api-a` on :3001, `api-b` on :3002) behind nginx on http://localhost:8080. nginx uses `ip_hash` because Socket.IO starts with HTTP long-polling, and every request of a polling session must reach the same instance. To see messages cross instances from one machine, point one client at :3001 and the other at :3002; with `chat.html`, set the Server URL field or open `chat.html?server=http://localhost:3001` in one window and `chat.html?server=http://localhost:3002` in the other.
 
 ### Domain events
 State changes publish domain events to RabbitMQ through a transactional outbox:

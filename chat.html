@@ -14,6 +14,11 @@
         <div class="auth-container">
             <h2>Connection Details</h2>
             <div class="input-group">
+                <label for="serverUrl">Server URL:</label>
+                <input type="url" id="serverUrl" placeholder="http://localhost:3000">
+                <small>Defaults to the <code>?server=</code> query parameter, e.g. <code>chat.html?server=http://localhost:3001</code>.</small>
+            </div>
+            <div class="input-group">
                 <label for="accessToken">Access token:</label>
                 <input type="text" id="accessToken" placeholder="Paste the accessToken from /auth/signin">
                 <small>Before the token expires, paste a fresh one here and press Reauthenticate to stay connected.</small>
@@ -63,6 +68,8 @@
         const disconnectBtn = document.getElementById('disconnectBtn');
         const reauthBtn = document.getElementById('reauthBtn');
         const connectionStatus = document.getElementById('connectionStatus');
+        const serverUrlInput = document.getElementById('serverUrl');
+        serverUrlInput.value = new URLSearchParams(location.search).get('server') || 'http://localhost:3000';
         const sendMessageBtn = messageForm.querySelector('button');
         const loadOlderBtn = document.getElementById('loadOlderBtn');
         let nextBefore = null;
@@ -105,6 +112,7 @@
             connectBtn.disabled = connected;
             disconnectBtn.disabled = !connected;
             reauthBtn.disabled = !connected;
+            serverUrlInput.disabled = connected;
             if (!connected) setTokenExpiry(null);
             renderConnectionStatus();
             sendMessageBtn.disabled = !connected;
@@ -151,8 +159,17 @@
                 return;
             }
 
+            let serverUrl;
+            try {
+                serverUrl = new URL(serverUrlInput.value.trim());
+                if (!['http:', 'https:'].includes(serverUrl.protocol)) throw new Error();
+            } catch {
+                alert('Please enter a server URL such as http://localhost:3000');
+                return;
+            }
+
             // The server takes identity from the token; oid only selects the room
-            socket = io('http://localhost:3000', {
+            socket = io(serverUrl.origin, {
                 path: '/api/v1/chat',
                 auth: { token },
                 query: { oid: orderId }
