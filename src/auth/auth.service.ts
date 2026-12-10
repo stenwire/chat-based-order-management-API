@@ -159,7 +159,9 @@ export class AuthService {
         },
         {
           secret: this.configService.get<string>('JWT_REFRESH_SECRET'),
-          expiresIn: '7d',
+          expiresIn: this.configService.getOrThrow<string>(
+            'jwt.refreshExpiresIn',
+          ),
           // Without it, two tokens issued in the same second are identical.
           jwtid: randomUUID(),
         },

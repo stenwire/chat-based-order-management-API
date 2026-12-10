@@ -260,7 +260,7 @@ The e2e tests use their own database (your database name plus `_test`, migrated 
 - `POST /auth/refresh` is authenticated by the refresh token in the body alone, so it works after the access token expires; after logout it returns `401` instead of `500`.
 - Refresh token rotation works: only the most recently issued refresh token is accepted. Before, bcrypt compared only the first 72 bytes, which all of a user's refresh tokens share, so any unexpired old token still worked.
 - Chat sockets disconnect when their access token expires, unless the client sends a fresh one with `reauthenticate`.
-- Access tokens last 15 minutes, the configured `jwt.accessExpiresIn`, instead of a hard-coded 2 hours.
+- Access tokens last 15 minutes, the configured `jwt.accessExpiresIn`, instead of a hard-coded 2 hours. Refresh tokens also read their lifetime from config (`jwt.refreshExpiresIn`, 7 days).
 - CI runs lint, build, unit and e2e tests. The e2e tests use their own database and RabbitMQ vhost, and the API applies migrations on startup.
 
 ### Breaking changes
