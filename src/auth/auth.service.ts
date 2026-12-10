@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { SignUpDto, SignInDto } from './dto/auth.dto';
 import * as bcrypt from 'bcrypt';
 import { ConfigService } from '@nestjs/config';
+import { UserRole } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { hashRefreshToken, refreshTokenMatches } from './refresh-token-hash';
 
@@ -40,7 +41,7 @@ export class AuthService {
         email: dto.email,
         password: hash,
         name: dto.name,
-        role: dto.role,
+        role: UserRole.USER,
       },
     });
 

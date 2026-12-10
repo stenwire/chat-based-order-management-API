@@ -169,9 +169,18 @@ $ npm run start:dev
 
 > #### If you got everything right, you should be able to access the web socket here: http://localhost:3000/api/v1/chat
 
+### Admin accounts
+`POST /api/v1/auth/signup` only creates `USER` accounts; asking for `"role": "ADMIN"` returns `400`. Create admins on the server instead:
+
+```bash
+make create-admin email=boss@example.com name="Boss" password=<at least 8 characters>
+```
+
+If the email already belongs to a user, they are promoted to admin and keep their password (`name` and `password` can be left out); they must sign in again to get a token with the admin role. Running it for an existing admin changes nothing. Without Docker, run `ADMIN_EMAIL=... ADMIN_NAME=... ADMIN_PASSWORD=... npm run create-admin`; in a container built from `dist`, run `node dist/cli/create-admin.js` with the same variables. Note that a password passed on the command line stays in your shell history.
+
 ### Interacting with the websocket:
 - Connection is only available via Socket.IO, at path `/api/v1/chat`.
-- Create an admin and a normal user account, and sign in to get each one's `accessToken`.
+- Create an admin with `make create-admin` (see [Admin accounts](#admin-accounts)) and sign up a normal user, then sign in to get each one's `accessToken`.
 - Create an order as the user. This also creates its chat room and assigns an admin.
 - Connect with the access token and the order ID. The server takes your identity from the token; `oid` only selects the room.
 
@@ -261,6 +270,7 @@ The e2e tests use their own database (your database name plus `_test`, migrated 
 - Refresh token rotation works: only the most recently issued refresh token is accepted. Before, bcrypt compared only the first 72 bytes, which all of a user's refresh tokens share, so any unexpired old token still worked.
 - Chat sockets disconnect when their access token expires, unless the client sends a fresh one with `reauthenticate`.
 - Access tokens last 15 minutes, the configured `jwt.accessExpiresIn`, instead of a hard-coded 2 hours. Refresh tokens also read their lifetime from config (`jwt.refreshExpiresIn`, 7 days).
+- Sign-up only creates `USER` accounts; admins are created or promoted with `make create-admin`.
 - CI runs lint, build, unit and e2e tests. The e2e tests use their own database and RabbitMQ vhost, and the API applies migrations on startup.
 
 ### Breaking changes
@@ -275,6 +285,7 @@ Changes that existing clients must adapt to:
 - **Unassigned rooms.** `chatRoom.adminId` can now be `null`, when no admin existed at order creation. Order creation no longer fails with `403` when there are no admins.
 - **Reading a chat room.** `GET /api/v1/chatrooms/:id` returns `403` unless the caller is the room's customer or an admin; before, any signed-in user could read any room and its messages.
 - **Socket sessions expire.** A connected socket is disconnected, after an `error` event with `Access token expired`, when the token it connected with expires (15 minutes). Clients that stay connected longer must send a fresh token with `reauthenticate`, or reconnect.
+- **Admins can't sign up.** `POST /auth/signup` with `"role": "ADMIN"` returns `400`; before, anyone could register as an admin. `role` is now optional and may only be `USER`. Create admins with `make create-admin`.
 - **Shorter access tokens.** Access tokens from sign-in and refresh expire after 15 minutes instead of 2 hours; clients must refresh more often.
 - **Refresh tokens issued before this change stop working.** They were stored as bcrypt hashes and are now stored as SHA-256 hashes, so `/auth/refresh` returns `401` for them; users sign in again once.
 - **Chat history and message IDs.** `message` requires a `clientMessageId`. `chatHistory` is now `{ messages, hasMore, nextBefore }` with only the latest 50 messages instead of a bare array of the whole history; use `loadHistory` or `GET /api/v1/chatrooms/:id/messages` for older ones.

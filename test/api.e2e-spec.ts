@@ -4,6 +4,7 @@ import { PrismaService } from '../src/prisma/prisma.service';
 import { UserRole, ChatRoomStatus, OrderStatus } from '@prisma/client';
 import { JwtService } from '@nestjs/jwt';
 import { API, cleanDatabase as wipe, createTestApp } from './support';
+import { createOrPromoteAdmin } from '../src/auth/admin-accounts';
 
 // Test data interfaces for better type safety
 interface TestUser {
@@ -115,6 +116,40 @@ describe('E2E Tests', () => {
         accessToken: expect.any(String),
         refreshToken: expect.any(String),
       });
+    });
+
+    it('refuses to sign up as an admin', async () => {
+      const response = await request(app.getHttpServer())
+        .post(`${authEndpoint}/signup`)
+        .send({
+          email: 'wannabe-admin@example.com',
+          password: 'password123',
+          name: 'Wannabe',
+          role: UserRole.ADMIN,
+        })
+        .expect(HttpStatus.BAD_REQUEST);
+
+      expect(response.body.message).toEqual([
+        expect.stringContaining('Only USER accounts can sign up'),
+      ]);
+      expect(
+        await prisma.user.findUnique({
+          where: { email: 'wannabe-admin@example.com' },
+        }),
+      ).toBeNull();
+    });
+
+    it('signs up as a USER when no role is given', async () => {
+      const { body } = await request(app.getHttpServer())
+        .post(`${authEndpoint}/signup`)
+        .send({
+          email: 'no-role@example.com',
+          password: 'password123',
+          name: 'No Role',
+        })
+        .expect(HttpStatus.CREATED);
+
+      expect(jwtService.decode(body.accessToken).role).toBe(UserRole.USER);
     });
 
     it('should sign in user', async () => {
@@ -448,6 +483,58 @@ describe('E2E Tests', () => {
         status: ChatRoomStatus.CLOSED,
         closingSummary: 'Chat completed successfully',
       });
+    });
+  });
+
+  // Last: the admins created here would take new orders from testData's admin.
+  describe('Admin accounts', () => {
+    const signIn = async (email: string) => {
+      const { body } = await request(app.getHttpServer())
+        .post(`${API}/auth/signin`)
+        .send({ email, password: 'password123' })
+        .expect(HttpStatus.CREATED);
+      return body.accessToken as string;
+    };
+
+    const listRooms = (token: string) =>
+      request(app.getHttpServer())
+        .get(`${API}/chatrooms`)
+        .set('Authorization', `Bearer ${token}`);
+
+    it('creates an admin who can use admin endpoints', async () => {
+      const { outcome } = await createOrPromoteAdmin(prisma, {
+        email: 'created-admin@example.com',
+        name: 'Created Admin',
+        password: 'password123',
+      });
+
+      expect(outcome).toBe('created');
+      await listRooms(await signIn('created-admin@example.com')).expect(
+        HttpStatus.OK,
+      );
+    });
+
+    it('promotes a signed-up user, who gets admin access after signing in again', async () => {
+      await request(app.getHttpServer())
+        .post(`${API}/auth/signup`)
+        .send({
+          email: 'promoted@example.com',
+          password: 'password123',
+          name: 'Promoted',
+        })
+        .expect(HttpStatus.CREATED);
+      await listRooms(await signIn('promoted@example.com')).expect(
+        HttpStatus.FORBIDDEN,
+      );
+
+      const { outcome } = await createOrPromoteAdmin(prisma, {
+        email: 'promoted@example.com',
+      });
+
+      expect(outcome).toBe('promoted');
+      await listRooms(await signIn('promoted@example.com')).expect(
+        HttpStatus.OK,
+      );
     });
   });
 });
