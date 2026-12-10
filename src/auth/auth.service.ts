@@ -104,7 +104,8 @@ export class AuthService {
       throw new BadRequestException('Bad request body');
     }
 
-    if (!user) {
+    // A null hash means the user logged out.
+    if (!user?.refreshToken) {
       throw new UnauthorizedException('Access Denied');
     }
 

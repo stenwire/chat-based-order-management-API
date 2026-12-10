@@ -257,6 +257,7 @@ The e2e tests use their own database (your database name plus `_test`, migrated 
 - Message sends are idempotent through `clientMessageId`, and chat history is paginated.
 - `GET /chatrooms/:id` is limited to the room's customer and admins.
 - `POST /auth/logout` requires an access token and works; it used to fail with `500`.
+- `POST /auth/refresh` is authenticated by the refresh token in the body alone, so it works after the access token expires; after logout it returns `401` instead of `500`.
 - Chat sockets disconnect when their access token expires, unless the client sends a fresh one with `reauthenticate`.
 - CI runs lint, build, unit and e2e tests. The e2e tests use their own database and RabbitMQ vhost, and the API applies migrations on startup.
 

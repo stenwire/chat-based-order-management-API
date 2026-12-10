@@ -18,9 +18,11 @@ import {
   ApiTags,
   ApiResponse,
   ApiBearerAuth,
+  ApiBody,
   ApiOperation,
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { JwtRefreshAuthGuard } from './guards/jwt-refresh.guard';
 
 @ApiTags('auth')
 @Controller(`auth`)
@@ -58,12 +60,24 @@ export class AuthController {
   }
 
   @Post('refresh')
-  @ApiOperation({ summary: 'Refresh access token' })
-  @UseGuards(JwtAuthGuard)
-  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Exchange a refresh token for new tokens (no access token needed)',
+  })
+  @UseGuards(JwtRefreshAuthGuard)
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['refreshToken'],
+      properties: { refreshToken: { type: 'string' } },
+    },
+  })
   @ApiResponse({
-    status: HttpStatus.OK,
+    status: HttpStatus.CREATED,
     description: 'Tokens successfully refreshed',
+  })
+  @ApiResponse({
+    status: HttpStatus.UNAUTHORIZED,
+    description: 'Refresh token invalid, expired or revoked',
   })
   async refreshTokens(
     @GetCurrentUser('id') userId: string,

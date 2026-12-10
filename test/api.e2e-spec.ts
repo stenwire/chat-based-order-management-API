@@ -168,6 +168,66 @@ describe('E2E Tests', () => {
     });
   });
 
+  describe('Token refresh', () => {
+    const authEndpoint = `${API}/auth`;
+    let email = 0;
+
+    const signUp = async () => {
+      const { body } = await request(app.getHttpServer())
+        .post(`${authEndpoint}/signup`)
+        .send({
+          email: `refresh-${++email}@example.com`,
+          password: 'password123',
+          name: 'Refresh User',
+          role: UserRole.USER,
+        })
+        .expect(HttpStatus.CREATED);
+      return body as { accessToken: string; refreshToken: string };
+    };
+
+    const refresh = (body: object) =>
+      request(app.getHttpServer()).post(`${authEndpoint}/refresh`).send(body);
+
+    it('issues new tokens for the refresh token alone, without an access token', async () => {
+      const { refreshToken } = await signUp();
+
+      const { body } = await refresh({ refreshToken }).expect(
+        HttpStatus.CREATED,
+      );
+
+      expect(body).toMatchObject({
+        accessToken: expect.any(String),
+        refreshToken: expect.any(String),
+      });
+      await request(app.getHttpServer())
+        .get(`${authEndpoint}/me`)
+        .set('Authorization', `Bearer ${body.accessToken}`)
+        .expect(HttpStatus.OK);
+    });
+
+    it('rejects an access token sent as the refresh token', async () => {
+      const { accessToken } = await signUp();
+
+      await refresh({ refreshToken: accessToken }).expect(
+        HttpStatus.UNAUTHORIZED,
+      );
+    });
+
+    it('rejects a request without a refresh token', async () => {
+      await refresh({}).expect(HttpStatus.UNAUTHORIZED);
+    });
+
+    it('rejects the refresh token after logout', async () => {
+      const { accessToken, refreshToken } = await signUp();
+      await request(app.getHttpServer())
+        .post(`${authEndpoint}/logout`)
+        .set('Authorization', `Bearer ${accessToken}`)
+        .expect(HttpStatus.OK);
+
+      await refresh({ refreshToken }).expect(HttpStatus.UNAUTHORIZED);
+    });
+  });
+
   describe('Orders Flow', () => {
     const ordersEndpoint = `${API}/orders`;
 

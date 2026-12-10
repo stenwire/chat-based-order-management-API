@@ -6,6 +6,7 @@ import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
+import { JwtRefreshAuthGuard } from './guards/jwt-refresh.guard';
 
 describe('AuthController', () => {
   let controller: AuthController;
@@ -30,5 +31,14 @@ describe('AuthController', () => {
     );
 
     expect(guards).toContain(JwtAuthGuard);
+  });
+
+  it('authenticates refresh by the refresh token, not the access token', () => {
+    const guards = Reflect.getMetadata(
+      GUARDS_METADATA,
+      AuthController.prototype.refreshTokens,
+    );
+
+    expect(guards).toEqual([JwtRefreshAuthGuard]);
   });
 });

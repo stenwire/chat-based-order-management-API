@@ -256,6 +256,17 @@ describe('AuthService', () => {
       );
     });
 
+    it('rejects a user who has logged out', async () => {
+      mockPrismaService.user.findUnique.mockResolvedValue({
+        ...mockUser,
+        refreshToken: null,
+      });
+
+      await expect(service.refreshTokens(userId, refreshToken)).rejects.toThrow(
+        UnauthorizedException,
+      );
+    });
+
     it('should throw UnauthorizedException if refresh token is invalid', async () => {
       mockPrismaService.user.findUnique.mockResolvedValue(mockUser);
       jest
