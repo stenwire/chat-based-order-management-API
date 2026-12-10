@@ -180,6 +180,7 @@ If the email already belongs to a user, they are promoted to admin and keep thei
 
 ### Interacting with the websocket:
 - Connection is only available via Socket.IO, at path `/api/v1/chat`.
+- For a full walkthrough of every feature, see [Testing every feature by hand](#testing-every-feature-by-hand).
 - Create an admin with `make create-admin` (see [Admin accounts](#admin-accounts)) and sign up a normal user, then sign in to get each one's `accessToken`.
 - Create an order as the user. This also creates its chat room and assigns an admin.
 - Connect with the access token and the order ID. The server takes your identity from the token; `oid` only selects the room.
@@ -251,6 +252,128 @@ The e2e tests use their own database (your database name plus `_test`, migrated 
 
 ---
 
+## Testing every feature by hand
+
+These steps exercise every feature against the Docker stack. Start it with `make docker-up` (API on http://localhost:3000) and run the commands from the repository root in a terminal with `curl` and `jq`. Each run uses new email addresses, so you can repeat it. Any REST step can also be done in Swagger at http://localhost:3000/api/v1/docs.
+
+### 1. Accounts and tokens
+
+Set up helpers, two customers and two admins. Admins can't sign up through the API, so they are created with `make create-admin`:
+
+```bash
+BASE=http://localhost:3000/api/v1
+J='Content-Type: application/json'
+RUN=$RANDOM
+status() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
+signup() { curl -s -X POST $BASE/auth/signup -H "$J" -d "{\"email\":\"$1-$RUN@example.com\",\"password\":\"password123\",\"name\":\"$1\"}"; }
+signin() { curl -s -X POST $BASE/auth/signin -H "$J" -d "{\"email\":\"$1-$RUN@example.com\",\"password\":\"password123\"}"; }
+
+CUST=$(signup customer); CT=$(echo "$CUST" | jq -r .accessToken)
+ST=$(signup stranger | jq -r .accessToken)
+make create-admin email=admin1-$RUN@example.com name=Admin1 password=password123
+make create-admin email=admin2-$RUN@example.com name=Admin2 password=password123
+A1=$(signin admin1 | jq -r .accessToken); A2=$(signin admin2 | jq -r .accessToken)
+```
+
+| Check | Command | Expected |
+| --- | --- | --- |
+| Sign-up can't create an admin | `curl -s -X POST $BASE/auth/signup -H "$J" -d "{\"email\":\"x-$RUN@example.com\",\"password\":\"password123\",\"name\":\"X\",\"role\":\"ADMIN\"}" \| jq .message` | `Only USER accounts can sign up; …` |
+| Current user | `curl -s $BASE/auth/me -H "Authorization: Bearer $CT" \| jq .role` | `"USER"` |
+| Access tokens last 15 minutes | `echo $CT \| jq -R 'split(".")[1] \| gsub("-";"+") \| gsub("_";"/") \| @base64d \| fromjson \| .exp - .iat'` | `900` |
+| Refresh needs only the refresh token | `R1=$(echo "$CUST" \| jq -r .refreshToken); NEW=$(curl -s -X POST $BASE/auth/refresh -H "$J" -d "{\"refreshToken\":\"$R1\"}"); echo "$NEW" \| jq 'keys'` | `["accessToken","refreshToken"]` |
+| A used refresh token is rejected | `status -X POST $BASE/auth/refresh -H "$J" -d "{\"refreshToken\":\"$R1\"}"` | `401` |
+| An access token is not a refresh token | `status -X POST $BASE/auth/refresh -H "$J" -d "{\"refreshToken\":\"$CT\"}"` | `401` |
+| Logout needs a token | `status -X POST $BASE/auth/logout` | `401` |
+| Logout revokes the refresh token | `status -X POST $BASE/auth/logout -H "Authorization: Bearer $CT"`, then refresh with `$(echo "$NEW" \| jq -r .refreshToken)` | `200`, then `401` |
+| Promote an existing user | `make create-admin email=stranger-$RUN@example.com` | `Promoted …`; the user must sign in again to act as admin |
+
+Run the promotion check last or skip it, since the stranger is used as a non-admin below. The customer's access token keeps working after logout until it expires.
+
+### 2. Orders and admin assignment
+
+```bash
+O1=$(curl -s -X POST $BASE/orders -H "Authorization: Bearer $CT" -H "$J" -d '{"description":"Desk","specifications":{"size":"L"},"quantity":1}' | jq -r .id)
+O2=$(curl -s -X POST $BASE/orders -H "Authorization: Bearer $CT" -H "$J" -d '{"description":"Chair","specifications":{"size":"M"},"quantity":2}' | jq -r .id)
+room() { curl -s $BASE/chatrooms/order/$1 -H "Authorization: Bearer $CT"; }
+RID=$(room $O1 | jq -r .id)
+A1_ID=$(curl -s $BASE/auth/me -H "Authorization: Bearer $A1" | jq -r .id)
+[ "$(room $O1 | jq -r .adminId)" = "$A1_ID" ] && { AT=$A1; OT=$A2; } || { AT=$A2; OT=$A1; }   # assigned / other admin
+room $O1 | jq '{status, adminId}'; room $O2 | jq '{status, adminId}'
+```
+
+New orders start in `REVIEW`, and each chat room goes to the admin with the fewest open chats. On a database with no other admins, `O1` and `O2` go to different admins. If your database has older admins with fewer open chats, the orders go to them instead; sign in as one of those admins for the admin steps.
+
+| Check | Command | Expected |
+| --- | --- | --- |
+| Customers see only their own orders | `curl -s $BASE/orders -H "Authorization: Bearer $ST" \| jq length` | `0` |
+| Admins see all orders | `curl -s $BASE/orders -H "Authorization: Bearer $AT" \| jq length` | `2` or more |
+| Status can't be set through the general update | `status -X PATCH $BASE/orders/$O1 -H "Authorization: Bearer $CT" -H "$J" -d '{"status":"COMPLETED"}'` | `400` |
+| An order can't complete before its chat closes | `curl -s -X PATCH $BASE/orders/$O1/status -H "Authorization: Bearer $AT" -H "$J" -d '{"status":"COMPLETED"}' \| jq '{statusCode, currentStatus}'` | `409`, `"REVIEW"` |
+| Only `COMPLETED` can be set | `status -X PATCH $BASE/orders/$O1/status -H "Authorization: Bearer $AT" -H "$J" -d '{"status":"PROCESSING"}'` | `400` |
+| A `REVIEW` order can be deleted | `O3=$(curl -s -X POST $BASE/orders -H "Authorization: Bearer $CT" -H "$J" -d '{"description":"Lamp","specifications":{},"quantity":1}' \| jq -r .id); status -X DELETE $BASE/orders/$O3 -H "Authorization: Bearer $CT"` | `200` |
+| Status history | `curl -s $BASE/orders/$O1/history -H "Authorization: Bearer $CT" \| jq -c '.[] \| {from, to}'` | `{"from":null,"to":"REVIEW"}` |
+
+### 3. Chat rooms over REST
+
+| Check | Command | Expected |
+| --- | --- | --- |
+| Admins list all rooms | `status $BASE/chatrooms -H "Authorization: Bearer $AT"` | `200` |
+| Customers can't list all rooms | `status $BASE/chatrooms -H "Authorization: Bearer $CT"` | `403` |
+| The room's customer can read it | `status $BASE/chatrooms/$RID -H "Authorization: Bearer $CT"` | `200` |
+| Other customers can't | `status $BASE/chatrooms/$RID -H "Authorization: Bearer $ST"` | `403` |
+| The assigned admin claiming their own room changes nothing | `status -X POST $BASE/chatrooms/$RID/claim -H "Authorization: Bearer $AT"` | `200` |
+| Another admin can't take an assigned room | `status -X POST $BASE/chatrooms/$RID/claim -H "Authorization: Bearer $OT"` | `409` |
+
+Claiming an unassigned room only applies to orders created while no admin existed; the e2e tests cover it.
+
+### 4. Live chat with `chat.html`
+
+Open `chat.html` in two browser windows. Print the values to paste with `echo $CT; echo $AT; echo $ST; echo $O1`. The Server URL field defaults to http://localhost:3000.
+
+1. **Access control.** Connecting to `O1` with the stranger's token (`$ST`) or the other admin's (`$OT`) shows "Access denied" and disconnects. A made-up token shows "Invalid or expired access token".
+2. **Join.** Connect the customer (`$CT`) in one window and the assigned admin (`$AT`) in the other, both to `O1`. Each loads the chat history, and the status shows when the session expires.
+3. **Messages.** Messages appear in both windows. An empty or whitespace-only message is rejected, and the 11th message within 10 seconds gets a rate-limit error.
+4. **Older messages.** After more than 50 messages, reconnect and press **Load older messages**. Over REST: `curl -s "$BASE/chatrooms/$RID/messages?limit=2" -H "Authorization: Bearer $CT" | jq '{hasMore, nextBefore}'`, then repeat with `&before=<nextBefore>`.
+5. **Reauthenticate.** Get a fresh token with `signin customer | jq -r .accessToken`, paste it into the customer's window and press **Reauthenticate**: the chat shows "Session extended until …". Pasting another user's token is refused, and the session carries on.
+6. **Expiry.** A window left connected warns at 14 minutes and is disconnected with "Access token expired" at 15.
+7. **Closing.** The other admin can't close the chat: `status -X PATCH $BASE/chatrooms/$RID/status -H "Authorization: Bearer $OT" -H "$J" -d '{"closingSummary":"x"}'` gives `403`. In the assigned admin's window, enter a summary and press **Close Chat**: both windows show the summary and disconnect, reconnecting is refused, and `O1` is now `PROCESSING`. You can also close over REST with the assigned admin's token (`$AT`); closing an already closed chat returns `200` and changes nothing.
+
+### 5. Completing the order
+
+```bash
+for i in 1 2; do status -X PATCH $BASE/orders/$O1/status -H "Authorization: Bearer $AT" -H "$J" -d '{"status":"COMPLETED"}' & done; wait
+curl -s $BASE/orders/$O1/history -H "Authorization: Bearer $CT" | jq -c '.[] | {from, to, actorId}'
+status -X DELETE $BASE/orders/$O1 -H "Authorization: Bearer $CT"
+```
+
+The two simultaneous requests print `200` and `409`: only one completes the order. The history shows `REVIEW → PROCESSING → COMPLETED` with who made each change (`actorId`), and deleting a completed order returns `409`.
+
+### 6. Domain events
+
+```bash
+psql() { docker compose exec -T postgres sh -c "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -c '$1'"; }
+psql 'select type, "aggregateId", "occurredAt" from "AuditLog" order by "occurredAt" desc limit 5'
+```
+
+1. **Audit trail.** The audit log shows `OrderCompleted`, `ChatClosed` and `OrderCreated` for `O1`, each once.
+2. **Broker.** In the RabbitMQ management UI (http://localhost:15672, guest/guest) you can see the `orders` and `orders.dlx` exchanges and the `orders.audit` and `orders.audit.dlq` queues.
+3. **Outage.** Run `docker compose stop rabbitmq`, create an order, then run `psql 'select type, "publishedAt" from "OutboxEvent" order by "createdAt" desc limit 1'`: `publishedAt` is empty because the event is waiting in the outbox. Run `docker compose start rabbitmq`. Once RabbitMQ is healthy again (about 15 seconds), the event is published and appears in `AuditLog`.
+
+### 7. More than one instance
+
+```bash
+docker compose down && make docker-scale-up
+```
+
+This runs `api-a` on :3001, `api-b` on :3002 and nginx on :8080. Set `BASE=http://localhost:3001/api/v1` and repeat the setup in step 1 (accounts and admins) and step 2 (an order). Then open `chat.html?server=http://localhost:3001` for the customer and `chat.html?server=http://localhost:3002` for the assigned admin. Messages, the close notice and the disconnect reach both windows, even though each is connected to a different instance.
+
+### 8. Automated tests
+
+```bash
+make run-test       # unit tests
+make run-e2e-test   # e2e tests, against their own database and RabbitMQ vhost
+```
+
 ## Changelog
 
 ### December 2026 hardening
@@ -271,6 +394,7 @@ The e2e tests use their own database (your database name plus `_test`, migrated 
 - Chat sockets disconnect when their access token expires, unless the client sends a fresh one with `reauthenticate`.
 - Access tokens last 15 minutes, the configured `jwt.accessExpiresIn`, instead of a hard-coded 2 hours. Refresh tokens also read their lifetime from config (`jwt.refreshExpiresIn`, 7 days).
 - Sign-up only creates `USER` accounts; admins are created or promoted with `make create-admin`.
+- The `chat.html` test client can reauthenticate before its token expires and connect to any server URL.
 - CI runs lint, build, unit and e2e tests. The e2e tests use their own database and RabbitMQ vhost, and the API applies migrations on startup.
 
 ### Breaking changes
