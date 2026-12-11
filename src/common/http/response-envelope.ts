@@ -7,7 +7,9 @@ export const RESPONSE_MESSAGE = 'http:response-message';
 
 // Kept in their original format for existing clients. Matched by path
 // because malformed-JSON errors are raised before a route is chosen.
-export const RAW_RESPONSE_ROUTES = new Set([`POST /${API_PREFIX}/auth/signin`]);
+export const RAW_RESPONSE_ROUTES = new Set(
+  ['signup', 'signin', 'refresh'].map((r) => `POST /${API_PREFIX}/auth/${r}`),
+);
 
 export const isRawResponseRoute = (req: { method: string; path: string }) =>
   RAW_RESPONSE_ROUTES.has(`${req.method} ${req.path.replace(/\/+$/, '')}`);

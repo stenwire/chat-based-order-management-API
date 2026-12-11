@@ -25,8 +25,8 @@ const PUBLIC = [
   'POST /api/v1/auth/refresh',
 ];
 const NO_BODY = ['POST /api/v1/auth/logout'];
-// Keeps its original format; see RAW_RESPONSE_ROUTES.
-const RAW = ['POST /api/v1/auth/signin'];
+// Keep their original format; see RAW_RESPONSE_ROUTES.
+const RAW = PUBLIC;
 
 describe('OpenAPI document (e2e)', () => {
   let ctx: TestContext;
@@ -125,12 +125,11 @@ describe('OpenAPI document (e2e)', () => {
       for (const [code, response] of Object.entries(op.responses)) {
         if (!code.startsWith('4')) continue;
         const ref = response.content?.['application/json']?.schema.$ref;
-        // Order conflicts add currentStatus; other conflicts don't.
         const expected = RAW.includes(name)
           ? 'LegacyErrorResponseDto'
           : code === '400'
             ? 'ValidationErrorResponseDto'
-            : code === '409' && !name.includes('/auth/')
+            : code === '409'
               ? 'ConflictResponseDto'
               : 'ErrorResponseDto';
         expect({ name, code, schema: schemaName(ref) }).toEqual({

@@ -35,7 +35,7 @@ The JSON document can be imported into Postman, Insomnia or a client generator. 
 
 ## Response format
 
-Every REST response, success or error, has the same three fields. The HTTP status code is unchanged. The one exception is `POST /api/v1/auth/signin`, which keeps its original format for existing clients: it returns `{ "accessToken", "refreshToken" }` directly, and errors as `{ "statusCode", "message", "error" }`.
+Every REST response, success or error, has the same three fields. The HTTP status code is unchanged. The exceptions are the three token endpoints, `POST /api/v1/auth/signup`, `/auth/signin` and `/auth/refresh`, which keep their original format for existing clients: they return `{ "accessToken", "refreshToken" }` directly, and errors as `{ "statusCode", "message", "error" }`.
 
 ```json
 { "status": "success", "message": "Order created", "data": { "id": "3f2b1c9e-…", "status": "REVIEW" } }
@@ -300,7 +300,7 @@ The e2e tests use their own database (your database name plus `_test`, migrated 
 
 These steps exercise every feature against the Docker stack. Start it with `make docker-up` (API on http://localhost:3000) and run the commands from the repository root in a terminal with `curl` and `jq`. Each run uses new email addresses, so you can repeat it. Any REST step can also be done in Swagger at http://localhost:3000/api/v1/docs.
 
-Every REST response except sign-in has the form `{ "status", "message", "data" }` (see [Response format](#response-format)), so the commands below read results from `.data`, and sign-in's tokens directly.
+Every REST response except sign-up, sign-in and refresh has the form `{ "status", "message", "data" }` (see [Response format](#response-format)), so the commands below read results from `.data`, and the tokens directly.
 
 ### 1. Accounts and tokens
 
@@ -314,23 +314,23 @@ status() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
 signup() { curl -s -X POST $BASE/auth/signup -H "$J" -d "{\"email\":\"$1-$RUN@example.com\",\"password\":\"password123\",\"name\":\"$1\"}"; }
 signin() { curl -s -X POST $BASE/auth/signin -H "$J" -d "{\"email\":\"$1-$RUN@example.com\",\"password\":\"password123\"}"; }
 
-CUST=$(signup customer); CT=$(echo "$CUST" | jq -r .data.accessToken)
-ST=$(signup stranger | jq -r .data.accessToken)
+CUST=$(signup customer); CT=$(echo "$CUST" | jq -r .accessToken)
+ST=$(signup stranger | jq -r .accessToken)
 make create-admin email=admin1-$RUN@example.com name=Admin1 password=password123
 make create-admin email=admin2-$RUN@example.com name=Admin2 password=password123
-A1=$(signin admin1 | jq -r .accessToken); A2=$(signin admin2 | jq -r .accessToken)   # sign-in isn't wrapped
+A1=$(signin admin1 | jq -r .accessToken); A2=$(signin admin2 | jq -r .accessToken)
 ```
 
 | Check | Command | Expected |
 | --- | --- | --- |
-| Sign-up can't create an admin | `curl -s -X POST $BASE/auth/signup -H "$J" -d "{\"email\":\"x-$RUN@example.com\",\"password\":\"password123\",\"name\":\"X\",\"role\":\"ADMIN\"}" \| jq -c '{status, message, errors: .data.errors}'` | `{"status":"failed","message":"Validation failed","errors":["Only USER accounts can sign up; …"]}` |
+| Sign-up can't create an admin | `curl -s -X POST $BASE/auth/signup -H "$J" -d "{\"email\":\"x-$RUN@example.com\",\"password\":\"password123\",\"name\":\"X\",\"role\":\"ADMIN\"}" \| jq -c .` | `{"message":["Only USER accounts can sign up; …"],"error":"Bad Request","statusCode":400}` |
 | Current user | `curl -s $BASE/auth/me -H "Authorization: Bearer $CT" \| jq -c .` | `{"status":"success","message":"Current user retrieved","data":{…,"role":"USER",…}}` |
 | Access tokens last 15 minutes | `echo $CT \| jq -R 'split(".")[1] \| gsub("-";"+") \| gsub("_";"/") \| @base64d \| fromjson \| .exp - .iat'` | `900` |
-| Refresh needs only the refresh token | `R1=$(echo "$CUST" \| jq -r .data.refreshToken); NEW=$(curl -s -X POST $BASE/auth/refresh -H "$J" -d "{\"refreshToken\":\"$R1\"}"); echo "$NEW" \| jq -c '.data \| keys'` | `["accessToken","refreshToken"]` |
+| Refresh needs only the refresh token | `R1=$(echo "$CUST" \| jq -r .refreshToken); NEW=$(curl -s -X POST $BASE/auth/refresh -H "$J" -d "{\"refreshToken\":\"$R1\"}"); echo "$NEW" \| jq -c keys` | `["accessToken","refreshToken"]` |
 | A used refresh token is rejected | `status -X POST $BASE/auth/refresh -H "$J" -d "{\"refreshToken\":\"$R1\"}"` | `401` |
 | An access token is not a refresh token | `status -X POST $BASE/auth/refresh -H "$J" -d "{\"refreshToken\":\"$CT\"}"` | `401` |
 | Logout needs a token | `status -X POST $BASE/auth/logout` | `401` |
-| Logout revokes the refresh token | `status -X POST $BASE/auth/logout -H "Authorization: Bearer $CT"`, then refresh with `$(echo "$NEW" \| jq -r .data.refreshToken)` | `200`, then `401` |
+| Logout revokes the refresh token | `status -X POST $BASE/auth/logout -H "Authorization: Bearer $CT"`, then refresh with `$(echo "$NEW" \| jq -r .refreshToken)` | `200`, then `401` |
 | Promote an existing user | `make create-admin email=stranger-$RUN@example.com` | `Promoted …`; the user must sign in again to act as admin |
 
 Run the promotion check last or skip it, since the stranger is used as a non-admin below. The customer's access token keeps working after logout until it expires.
@@ -456,14 +456,14 @@ make run-e2e-test   # e2e tests, against their own database and RabbitMQ vhost
 - Sign-up only creates `USER` accounts; admins are created or promoted with `make create-admin`.
 - The `chat.html` test client can reauthenticate before its token expires and connect to any server URL.
 - The Swagger docs cover every endpoint's request, response and error schemas, and the WebSocket protocol.
-- Every REST response except sign-in, success or error, uses one format: `{ status, message, data }`.
+- Every REST response except sign-up, sign-in and refresh, success or error, uses one format: `{ status, message, data }`.
 - CI runs lint, build, unit and e2e tests. The e2e tests use their own database and RabbitMQ vhost, and the API applies migrations on startup.
 
 ### Breaking changes
 
 Changes that existing clients must adapt to:
 
-- **Response format.** Every REST response except sign-in is now wrapped as `{ status, message, data }` (see [Response format](#response-format)); `POST /auth/signin` is unchanged. The result moves into `data`, for example sign-up and refresh return `data.accessToken` instead of `accessToken`. Errors no longer have `statusCode` and `error`: `status` is `failed` or `error`, validation messages move from `message` to `data.errors`, and `currentStatus` moves to `data.currentStatus`. Socket acks and events are unchanged.
+- **Response format.** Every REST response except sign-up, sign-in and refresh is now wrapped as `{ status, message, data }` (see [Response format](#response-format)); `POST /auth/signup`, `/auth/signin` and `/auth/refresh` are unchanged. The result moves into `data`, for example `POST /orders` returns the order in `data`. Errors no longer have `statusCode` and `error`: `status` is `failed` or `error`, validation messages move from `message` to `data.errors`, and `currentStatus` moves to `data.currentStatus`. Socket acks and events are unchanged.
 - **WebSocket authentication.** The handshake now requires an access token in `auth.token` (or an `Authorization: Bearer` header). The `uid` query parameter is ignored. Admins can only join rooms they are assigned to.
 - **Closing a chat.** Only the admin assigned to the room can close it, over the socket (`closeChat`) or `PATCH /api/v1/chatrooms/:id/status`. Other admins get `403`. Closing over REST now also moves the order to `PROCESSING`, as the socket close always did. Closing a room that is already closed returns success and changes nothing; the REST route used to return `400`. Over REST, `closingSummary` now follows the socket's rules: it is trimmed and must be 1 to 1,000 characters, so a whitespace-only or longer summary returns `400`.
 - **Order status changes.** `PATCH /api/v1/orders/:id` rejects `status` with `400`, and ignores a client-supplied `id` (as does order creation). `PATCH /api/v1/orders/:id/status` accepts only `COMPLETED`; any other value gets `400`, because `REVIEW → PROCESSING` happens only when the assigned admin closes the chat. An order that is not `PROCESSING` with a `CLOSED` chat gets `409 Conflict` (was `403`), with `currentStatus` in the body.

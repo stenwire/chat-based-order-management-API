@@ -112,7 +112,7 @@ describe('E2E Tests', () => {
         })
         .expect(HttpStatus.CREATED);
 
-      expect(response.body.data).toMatchObject({
+      expect(response.body).toMatchObject({
         accessToken: expect.any(String),
         refreshToken: expect.any(String),
       });
@@ -130,10 +130,10 @@ describe('E2E Tests', () => {
         .expect(HttpStatus.BAD_REQUEST);
 
       expect(response.body).toMatchObject({
-        status: 'failed',
-        message: 'Validation failed',
+        statusCode: 400,
+        error: 'Bad Request',
       });
-      expect(response.body.data.errors).toEqual([
+      expect(response.body.message).toEqual([
         expect.stringContaining('Only USER accounts can sign up'),
       ]);
       expect(
@@ -144,9 +144,7 @@ describe('E2E Tests', () => {
     });
 
     it('signs up as a USER when no role is given', async () => {
-      const {
-        body: { data: body },
-      } = await request(app.getHttpServer())
+      const { body } = await request(app.getHttpServer())
         .post(`${authEndpoint}/signup`)
         .send({
           email: 'no-role@example.com',
@@ -215,9 +213,7 @@ describe('E2E Tests', () => {
     let email = 0;
 
     const signUp = async () => {
-      const {
-        body: { data: body },
-      } = await request(app.getHttpServer())
+      const { body } = await request(app.getHttpServer())
         .post(`${authEndpoint}/signup`)
         .send({
           email: `refresh-${++email}@example.com`,
@@ -235,9 +231,9 @@ describe('E2E Tests', () => {
     it('issues new tokens for the refresh token alone, without an access token', async () => {
       const { refreshToken } = await signUp();
 
-      const {
-        body: { data: body },
-      } = await refresh({ refreshToken }).expect(HttpStatus.CREATED);
+      const { body } = await refresh({ refreshToken }).expect(
+        HttpStatus.CREATED,
+      );
 
       expect(body).toMatchObject({
         accessToken: expect.any(String),
@@ -255,9 +251,7 @@ describe('E2E Tests', () => {
         return exp - iat;
       };
       const signedUp = await signUp();
-      const {
-        body: { data: refreshed },
-      } = await refresh({
+      const { body: refreshed } = await refresh({
         refreshToken: signedUp.refreshToken,
       }).expect(HttpStatus.CREATED);
 
@@ -269,9 +263,9 @@ describe('E2E Tests', () => {
 
     it('rejects a refresh token once it has been rotated out', async () => {
       const { refreshToken: first } = await signUp();
-      const {
-        body: { data: body },
-      } = await refresh({ refreshToken: first }).expect(HttpStatus.CREATED);
+      const { body } = await refresh({ refreshToken: first }).expect(
+        HttpStatus.CREATED,
+      );
 
       await refresh({ refreshToken: first }).expect(HttpStatus.UNAUTHORIZED);
       await refresh({ refreshToken: body.refreshToken }).expect(

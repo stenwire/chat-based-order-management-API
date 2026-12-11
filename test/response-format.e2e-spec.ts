@@ -1,9 +1,10 @@
-import { UserRole } from '@prisma/client';
+import { OrderStatus, UserRole } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import * as request from 'supertest';
 import {
   API,
   cleanDatabase,
+  createOrder,
   createTestApp,
   createUser,
   TestContext,
@@ -19,6 +20,7 @@ describe('REST response format (e2e)', () => {
     ctx = await createTestApp();
     await cleanDatabase(ctx.prisma);
     user = await createUser(ctx, UserRole.USER);
+    await createUser(ctx, UserRole.ADMIN);
   });
 
   afterAll(async () => {
@@ -29,21 +31,15 @@ describe('REST response format (e2e)', () => {
   describe('successes', () => {
     it('wraps a created resource', async () => {
       const { body } = await http()
-        .post(`${API}/auth/signup`)
-        .send({
-          email: `${randomUUID()}@example.com`,
-          password: 'password123',
-          name: 'New',
-        })
+        .post(`${API}/orders`)
+        .set('Authorization', `Bearer ${user.token}`)
+        .send({ description: 'Desk', specifications: {}, quantity: 1 })
         .expect(201);
 
       expect(body).toEqual({
         status: 'success',
-        message: 'Account created',
-        data: {
-          accessToken: expect.any(String),
-          refreshToken: expect.any(String),
-        },
+        message: 'Order created',
+        data: expect.objectContaining({ status: OrderStatus.REVIEW }),
       });
     });
 
@@ -56,7 +52,7 @@ describe('REST response format (e2e)', () => {
       expect(body).toEqual({
         status: 'success',
         message: 'Orders retrieved',
-        data: [],
+        data: expect.any(Array),
       });
     });
 
@@ -74,34 +70,82 @@ describe('REST response format (e2e)', () => {
     });
   });
 
-  describe('sign-in, which keeps its original format', () => {
-    const signIn = (body: string | object) =>
+  describe('token endpoints, which keep their original format', () => {
+    const post = (route: string, body: string | object) =>
       http()
-        .post(`${API}/auth/signin`)
+        .post(`${API}/auth/${route}`)
         .set('Content-Type', 'application/json')
         .send(body);
+    const signIn = (body: string | object) => post('signin', body);
+    const tokens = {
+      accessToken: expect.any(String),
+      refreshToken: expect.any(String),
+    };
+    let refreshToken: string;
 
     beforeAll(async () => {
-      await http()
-        .post(`${API}/auth/signup`)
-        .send({
-          email: 'signin-format@example.com',
-          password: 'password123',
-          name: 'Format',
-        })
-        .expect(201);
+      const { body } = await post('signup', {
+        email: 'signin-format@example.com',
+        password: 'password123',
+        name: 'Format',
+      }).expect(201);
+      refreshToken = body.refreshToken;
     });
 
-    it('returns the tokens unwrapped', async () => {
+    it('returns the sign-up tokens unwrapped', async () => {
+      const { body } = await post('signup', {
+        email: `${randomUUID()}@example.com`,
+        password: 'password123',
+        name: 'New',
+      }).expect(201);
+
+      expect(body).toEqual(tokens);
+    });
+
+    it("returns Nest's error body for a duplicate sign-up", async () => {
+      const { body } = await post('signup', {
+        email: user.email,
+        password: 'password123',
+        name: 'Again',
+      }).expect(409);
+
+      expect(body).toEqual({
+        statusCode: 409,
+        message: 'Email already exists',
+        error: 'Conflict',
+      });
+    });
+
+    it("returns Nest's error body for invalid sign-up fields", async () => {
+      const { body } = await post('signup', { email: 'x' }).expect(400);
+
+      expect(body).toMatchObject({ statusCode: 400, error: 'Bad Request' });
+      expect(body.message).toEqual(
+        expect.arrayContaining(['email must be an email']),
+      );
+    });
+
+    it('returns the refreshed tokens unwrapped', async () => {
+      const { body } = await post('refresh', { refreshToken }).expect(201);
+
+      expect(body).toEqual(tokens);
+    });
+
+    it("returns Nest's error body for a bad refresh token", async () => {
+      const { body } = await post('refresh', {
+        refreshToken: 'not-a-token',
+      }).expect(401);
+
+      expect(body).toEqual({ statusCode: 401, message: 'Unauthorized' });
+    });
+
+    it('returns the sign-in tokens unwrapped', async () => {
       const { body } = await signIn({
         email: 'signin-format@example.com',
         password: 'password123',
       }).expect(201);
 
-      expect(body).toEqual({
-        accessToken: expect.any(String),
-        refreshToken: expect.any(String),
-      });
+      expect(body).toEqual(tokens);
     });
 
     it("returns Nest's error body for a wrong password", async () => {
@@ -176,16 +220,22 @@ describe('REST response format (e2e)', () => {
       });
     });
 
-    it('reports a conflict', async () => {
+    it('reports a conflict with its details in data', async () => {
+      const order = await createOrder(ctx, user);
+      await ctx.prisma.order.update({
+        where: { id: order.id },
+        data: { status: OrderStatus.PROCESSING },
+      });
+
       const { body } = await http()
-        .post(`${API}/auth/signup`)
-        .send({ email: user.email, password: 'password123', name: 'Again' })
+        .delete(`${API}/orders/${order.id}`)
+        .set('Authorization', `Bearer ${user.token}`)
         .expect(409);
 
       expect(body).toEqual({
         status: 'failed',
-        message: 'Email already exists',
-        data: null,
+        message: 'Only orders in REVIEW can be deleted',
+        data: { currentStatus: OrderStatus.PROCESSING },
       });
     });
 
@@ -201,9 +251,10 @@ describe('REST response format (e2e)', () => {
 
     it('reports malformed JSON as a request error', async () => {
       const { body } = await http()
-        .post(`${API}/auth/signup`)
+        .post(`${API}/orders`)
+        .set('Authorization', `Bearer ${user.token}`)
         .set('Content-Type', 'application/json')
-        .send('{"email":')
+        .send('{"description":')
         .expect(400);
 
       expect(body).toMatchObject({ status: 'failed', data: null });
