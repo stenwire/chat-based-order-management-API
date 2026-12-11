@@ -65,8 +65,18 @@ Any failure is acked as \`SocketFailureAckDto\`. Each socket may send at most 10
 | \`chatClosed\` | \`ChatClosedEventDto\` | The chat was closed; everyone is then disconnected |
 | \`error\` | \`SocketErrorDto\` | The connection was refused, or the access token expired; the socket is then disconnected |
 
-## Errors
-Errors use \`ErrorResponseDto\`. Validation errors list one message per failed field.
+## Response format
+Every REST response, success or error, has the same shape:
+
+\`\`\`json
+{ "status": "success", "message": "Order created", "data": { "id": "…" } }
+\`\`\`
+
+- \`status\` is \`success\`, \`failed\` for request errors (4xx), or \`error\` for server faults (5xx). The HTTP status code is unchanged.
+- \`message\` says what happened.
+- \`data\` holds the result. On errors it is \`null\` or holds details: \`{ "errors": [...] }\` with the failed rules when validation fails (\`message\` is then \`Validation failed\`), and \`{ "currentStatus": ... }\` on order conflicts.
+
+The Socket.IO chat keeps its own ack and event formats, described above.
 `;
 
 export function buildOpenApiDocument(app: INestApplication): OpenAPIObject {

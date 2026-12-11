@@ -384,7 +384,11 @@ describe('Chat socket (e2e)', () => {
       async (_, closingSummary, error) => {
         const response = await closeViaRest(admin, closingSummary).expect(400);
 
-        expect(response.body.message).toEqual([error]);
+        expect(response.body).toMatchObject({
+          status: 'failed',
+          message: 'Validation failed',
+          data: { errors: [error] },
+        });
         const room = await ctx.prisma.chatRoom.findUniqueOrThrow({
           where: { id: roomId },
         });
@@ -435,7 +439,7 @@ describe('Chat socket (e2e)', () => {
 
       const response = await closeViaRest(admin, 'Second summary').expect(200);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         status: ChatRoomStatus.CLOSED,
         closingSummary: 'Resolved',
       });

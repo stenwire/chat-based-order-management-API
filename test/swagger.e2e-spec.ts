@@ -97,9 +97,16 @@ describe('OpenAPI document (e2e)', () => {
         name,
         successes: 1,
       });
+      const schema = success[0][1].content?.['application/json']?.schema;
+      expect({ name, envelope: Object.keys(schema?.properties ?? {}) }).toEqual(
+        { name, envelope: ['status', 'message', 'data'] },
+      );
       if (!NO_BODY.includes(name)) {
-        const schema = success[0][1].content?.['application/json']?.schema;
-        expect({ name, schema: !!schema }).toEqual({ name, schema: true });
+        const data = schema?.properties.data;
+        expect({ name, data: !!(data.$ref || data.items?.$ref) }).toEqual({
+          name,
+          data: true,
+        });
       }
     }
   });
@@ -111,9 +118,11 @@ describe('OpenAPI document (e2e)', () => {
         const ref = response.content?.['application/json']?.schema.$ref;
         // Order conflicts add currentStatus; other conflicts don't.
         const expected =
-          code === '409' && !name.includes('/auth/')
-            ? 'ConflictResponseDto'
-            : 'ErrorResponseDto';
+          code === '400'
+            ? 'ValidationErrorResponseDto'
+            : code === '409' && !name.includes('/auth/')
+              ? 'ConflictResponseDto'
+              : 'ErrorResponseDto';
         expect({ name, code, schema: schemaName(ref) }).toEqual({
           name,
           code,
@@ -177,11 +186,13 @@ describe('OpenAPI document (e2e)', () => {
       }
     ).properties.closingSummary;
     const examples = close.responses['400'].content?.['application/json']
-      ?.examples as Record<string, { value: { message: string[] } }>;
+      ?.examples as Record<string, { value: { data: { errors: string[] } } }>;
 
     expect(summary).toMatchObject({ minLength: 1, maxLength: 1000 });
     expect(close.description).toContain('1 to 1,000 characters');
-    expect(Object.values(examples).map(({ value }) => value.message)).toEqual([
+    expect(
+      Object.values(examples).map(({ value }) => value.data.errors),
+    ).toEqual([
       ['closingSummary cannot be empty'],
       ['closingSummary must be shorter than or equal to 1000 characters'],
     ]);

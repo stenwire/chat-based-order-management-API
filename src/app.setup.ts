@@ -1,5 +1,8 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Reflector } from '@nestjs/core';
+import { ResponseEnvelopeInterceptor } from './common/http/response-envelope.interceptor';
+import { EnvelopeExceptionFilter } from './common/http/envelope-exception.filter';
 import { RedisIoAdapter } from './chats/redis-io.adapter';
 
 export const API_PREFIX = 'api/v1';
@@ -11,6 +14,10 @@ export async function configureApp(
 ): Promise<INestApplication> {
   app.setGlobalPrefix(API_PREFIX);
   app.useGlobalPipes(new ValidationPipe({ whitelist: true }));
+  app.useGlobalInterceptors(
+    new ResponseEnvelopeInterceptor(app.get(Reflector)),
+  );
+  app.useGlobalFilters(new EnvelopeExceptionFilter());
 
   const config = app.get(ConfigService);
   const redisUrl = config.get<string>('REDIS_URL');

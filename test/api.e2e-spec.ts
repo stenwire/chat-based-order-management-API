@@ -112,7 +112,7 @@ describe('E2E Tests', () => {
         })
         .expect(HttpStatus.CREATED);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         accessToken: expect.any(String),
         refreshToken: expect.any(String),
       });
@@ -129,7 +129,11 @@ describe('E2E Tests', () => {
         })
         .expect(HttpStatus.BAD_REQUEST);
 
-      expect(response.body.message).toEqual([
+      expect(response.body).toMatchObject({
+        status: 'failed',
+        message: 'Validation failed',
+      });
+      expect(response.body.data.errors).toEqual([
         expect.stringContaining('Only USER accounts can sign up'),
       ]);
       expect(
@@ -140,7 +144,9 @@ describe('E2E Tests', () => {
     });
 
     it('signs up as a USER when no role is given', async () => {
-      const { body } = await request(app.getHttpServer())
+      const {
+        body: { data: body },
+      } = await request(app.getHttpServer())
         .post(`${authEndpoint}/signup`)
         .send({
           email: 'no-role@example.com',
@@ -161,14 +167,16 @@ describe('E2E Tests', () => {
         })
         .expect(HttpStatus.CREATED);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         accessToken: expect.any(String),
         refreshToken: expect.any(String),
       });
     });
 
     it('logs out the signed-in user and revokes their refresh token', async () => {
-      const { body } = await request(app.getHttpServer())
+      const {
+        body: { data: body },
+      } = await request(app.getHttpServer())
         .post(`${authEndpoint}/signin`)
         .send({ email: 'newuser@example.com', password: 'password123' })
         .expect(HttpStatus.CREATED);
@@ -196,7 +204,7 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.regular.token}`)
         .expect(HttpStatus.OK);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         id: testData.users.regular.id,
         email: testData.users.regular.email,
       });
@@ -208,7 +216,9 @@ describe('E2E Tests', () => {
     let email = 0;
 
     const signUp = async () => {
-      const { body } = await request(app.getHttpServer())
+      const {
+        body: { data: body },
+      } = await request(app.getHttpServer())
         .post(`${authEndpoint}/signup`)
         .send({
           email: `refresh-${++email}@example.com`,
@@ -226,9 +236,9 @@ describe('E2E Tests', () => {
     it('issues new tokens for the refresh token alone, without an access token', async () => {
       const { refreshToken } = await signUp();
 
-      const { body } = await refresh({ refreshToken }).expect(
-        HttpStatus.CREATED,
-      );
+      const {
+        body: { data: body },
+      } = await refresh({ refreshToken }).expect(HttpStatus.CREATED);
 
       expect(body).toMatchObject({
         accessToken: expect.any(String),
@@ -246,7 +256,9 @@ describe('E2E Tests', () => {
         return exp - iat;
       };
       const signedUp = await signUp();
-      const { body: refreshed } = await refresh({
+      const {
+        body: { data: refreshed },
+      } = await refresh({
         refreshToken: signedUp.refreshToken,
       }).expect(HttpStatus.CREATED);
 
@@ -258,9 +270,9 @@ describe('E2E Tests', () => {
 
     it('rejects a refresh token once it has been rotated out', async () => {
       const { refreshToken: first } = await signUp();
-      const { body } = await refresh({ refreshToken: first }).expect(
-        HttpStatus.CREATED,
-      );
+      const {
+        body: { data: body },
+      } = await refresh({ refreshToken: first }).expect(HttpStatus.CREATED);
 
       await refresh({ refreshToken: first }).expect(HttpStatus.UNAUTHORIZED);
       await refresh({ refreshToken: body.refreshToken }).expect(
@@ -306,7 +318,7 @@ describe('E2E Tests', () => {
         })
         .expect(HttpStatus.CREATED);
 
-      return response.body.id;
+      return response.body.data.id;
     };
 
     it('should create multiple orders', async () => {
@@ -324,7 +336,7 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.regular.token}`)
         .expect(HttpStatus.OK);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         description: 'Test Order Description',
         status: OrderStatus.REVIEW,
       });
@@ -336,8 +348,8 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.admin.token}`)
         .expect(HttpStatus.OK);
 
-      expect(Array.isArray(response.body)).toBeTruthy();
-      expect(response.body.length).toBeGreaterThan(0);
+      expect(Array.isArray(response.body.data)).toBeTruthy();
+      expect(response.body.data.length).toBeGreaterThan(0);
     });
 
     it('should get user orders', async () => {
@@ -346,9 +358,9 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.regular.token}`)
         .expect(HttpStatus.OK);
 
-      expect(Array.isArray(response.body)).toBeTruthy();
+      expect(Array.isArray(response.body.data)).toBeTruthy();
       expect(
-        response.body.every(
+        response.body.data.every(
           (order) => order.userId === testData.users.regular.id,
         ),
       ).toBeTruthy();
@@ -386,7 +398,10 @@ describe('E2E Tests', () => {
         .send({ status: OrderStatus.COMPLETED })
         .expect(HttpStatus.OK);
 
-      expect(response.body).toHaveProperty('status', OrderStatus.COMPLETED);
+      expect(response.body.data).toHaveProperty(
+        'status',
+        OrderStatus.COMPLETED,
+      );
     });
   });
 
@@ -406,8 +421,8 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.admin.token}`)
         .expect(HttpStatus.OK);
 
-      expect(Array.isArray(response.body)).toBeTruthy();
-      expect(response.body.length).toBeGreaterThan(0);
+      expect(Array.isArray(response.body.data)).toBeTruthy();
+      expect(response.body.data.length).toBeGreaterThan(0);
     });
 
     it('should throw 404 for non-existent chat room', () => {
@@ -423,7 +438,7 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.regular.token}`)
         .expect(HttpStatus.OK);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         id: testData.chatRooms.second,
         orderId: testData.orders.second,
       });
@@ -449,7 +464,7 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.regular.token}`)
         .expect(HttpStatus.OK);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         orderId: testData.orders.second,
         status: ChatRoomStatus.OPEN,
       });
@@ -479,7 +494,7 @@ describe('E2E Tests', () => {
         })
         .expect(HttpStatus.OK);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         status: ChatRoomStatus.CLOSED,
         closingSummary: 'Chat completed successfully',
       });
@@ -489,7 +504,9 @@ describe('E2E Tests', () => {
   // Last: the admins created here would take new orders from testData's admin.
   describe('Admin accounts', () => {
     const signIn = async (email: string) => {
-      const { body } = await request(app.getHttpServer())
+      const {
+        body: { data: body },
+      } = await request(app.getHttpServer())
         .post(`${API}/auth/signin`)
         .send({ email, password: 'password123' })
         .expect(HttpStatus.CREATED);

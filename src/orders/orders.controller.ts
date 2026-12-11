@@ -18,7 +18,8 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
 import { GetCurrentUser } from '../auth/decorators/get-current-user.decorator';
-import { ApiTags, ApiOperation, ApiResponse, ApiParam } from '@nestjs/swagger';
+import { SuccessResponse } from '../common/http/response-envelope';
+import { ApiTags, ApiOperation, ApiParam } from '@nestjs/swagger';
 import { OrderDetailsDto, OrderResponseDto } from './dto/order-response.dto';
 import {
   ApiAccessToken,
@@ -46,10 +47,10 @@ export class OrdersController {
     description:
       'Creates the order in `REVIEW` and opens its chat room, assigned to the admin with the fewest open chats (or unassigned if there are no admins). Publishes `OrderCreated`.',
   })
-  @ApiResponse({
+  @SuccessResponse('Order created', {
     status: HttpStatus.CREATED,
-    description: 'The new order',
     type: OrderResponseDto,
+    description: 'The new order',
   })
   @ApiValidationError()
   async create(
@@ -65,7 +66,7 @@ export class OrdersController {
     description:
       "Customers get their own orders; admins get everyone's. Each includes its chat room and customer.",
   })
-  @ApiResponse({ status: HttpStatus.OK, type: [OrderDetailsDto] })
+  @SuccessResponse('Orders retrieved', { type: OrderDetailsDto, isArray: true })
   async findAll(@GetCurrentUser() user: { id: string; role: UserRole }) {
     return this.ordersService.findAll(user.id, user.role);
   }
@@ -76,7 +77,7 @@ export class OrdersController {
     description: 'For its customer and admins.',
   })
   @ApiOrderId()
-  @ApiResponse({ status: HttpStatus.OK, type: OrderDetailsDto })
+  @SuccessResponse('Order retrieved', { type: OrderDetailsDto })
   @ApiForbidden(NOT_YOURS)
   @ApiNotFound('Order')
   async findOne(
@@ -93,7 +94,10 @@ export class OrdersController {
       'Every status change, oldest first, starting with the creation entry (`from: null`). For its customer and admins.',
   })
   @ApiOrderId()
-  @ApiResponse({ status: HttpStatus.OK, type: [OrderStatusHistoryDto] })
+  @SuccessResponse('Order status history retrieved', {
+    type: OrderStatusHistoryDto,
+    isArray: true,
+  })
   @ApiForbidden(NOT_YOURS)
   @ApiNotFound('Order')
   async getHistory(
@@ -110,7 +114,7 @@ export class OrdersController {
       'Changes any of `description`, `specifications`, `quantity` and `metadata`. The status cannot be changed here: sending `status` returns 400.',
   })
   @ApiOrderId()
-  @ApiResponse({ status: HttpStatus.OK, type: OrderResponseDto })
+  @SuccessResponse('Order updated', { type: OrderResponseDto })
   @ApiValidationError('Invalid fields, or `status` was sent')
   @ApiForbidden(NOT_YOURS)
   @ApiNotFound('Order')
@@ -130,10 +134,9 @@ export class OrdersController {
       'Moves a `PROCESSING` order whose chat is closed to `COMPLETED` and publishes `OrderCompleted`. Only `COMPLETED` can be set; `PROCESSING` is reached by closing the chat.',
   })
   @ApiOrderId()
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'The completed order',
+  @SuccessResponse('Order completed', {
     type: OrderResponseDto,
+    description: 'The completed order',
   })
   @ApiValidationError('`status` is not `COMPLETED`')
   @ApiForbidden('Not an admin')
@@ -156,10 +159,9 @@ export class OrdersController {
       'Only while the order is in `REVIEW`. Also deletes its chat room and messages.',
   })
   @ApiOrderId()
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'The deleted order',
+  @SuccessResponse('Order deleted', {
     type: OrderDetailsDto,
+    description: 'The deleted order',
   })
   @ApiForbidden(NOT_YOURS)
   @ApiNotFound('Order')

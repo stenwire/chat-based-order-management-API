@@ -1,6 +1,10 @@
 import { applyDecorators, HttpStatus } from '@nestjs/common';
 import { ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
-import { ConflictResponseDto, ErrorResponseDto } from './error-response.dto';
+import {
+  ConflictResponseDto,
+  ErrorResponseDto,
+  ValidationErrorResponseDto,
+} from './error-response.dto';
 
 export const ApiError = (status: HttpStatus, description: string) =>
   ApiResponse({ status, description, type: ErrorResponseDto });
@@ -20,14 +24,18 @@ export const ApiValidationError = (
   ApiResponse({
     status: HttpStatus.BAD_REQUEST,
     description,
-    type: ErrorResponseDto,
+    type: ValidationErrorResponseDto,
     ...(examples && {
       examples: Object.fromEntries(
         Object.entries(examples).map(([summary, message]) => [
           summary,
           {
             summary,
-            value: { statusCode: 400, message, error: 'Bad Request' },
+            value: {
+              status: 'failed',
+              message: 'Validation failed',
+              data: { errors: message },
+            },
           },
         ]),
       ),

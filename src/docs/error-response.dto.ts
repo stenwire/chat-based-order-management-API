@@ -2,39 +2,71 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { OrderStatus } from '@prisma/client';
 
 export class ErrorResponseDto {
-  @ApiProperty({ example: 400 })
-  statusCode: number;
+  @ApiProperty({
+    enum: ['failed', 'error'],
+    description:
+      '`failed` for request errors (4xx), `error` for server faults (5xx)',
+    example: 'failed',
+  })
+  status: 'failed' | 'error';
+
+  @ApiProperty({ example: 'Order 3f2b1c9e-… not found' })
+  message: string;
 
   @ApiProperty({
-    oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
-    description: 'One message, or one per failed field for validation errors',
+    type: 'object',
+    additionalProperties: true,
+    nullable: true,
+    example: null,
+    description: 'Null, or details about the error',
+  })
+  data: object | null;
+}
+
+export class ValidationErrorsDto {
+  @ApiProperty({
+    type: [String],
+    description: 'One message per failed rule',
     example: ['quantity must not be less than 1'],
   })
-  message: string | string[];
+  errors: string[];
+}
 
-  @ApiPropertyOptional({
-    example: 'Bad Request',
-    description: 'Absent on 401 responses',
+export class ValidationErrorResponseDto extends ErrorResponseDto {
+  @ApiProperty({
+    example: 'Validation failed',
+    description:
+      '`Validation failed` when the body or query failed validation; otherwise what was wrong',
   })
-  error?: string;
+  declare message: string;
+
+  @ApiProperty({
+    type: ValidationErrorsDto,
+    nullable: true,
+    description: 'The failed rules on a validation error; null for other 400s',
+  })
+  declare data: ValidationErrorsDto | null;
+}
+
+export class ConflictDetailsDto {
+  @ApiPropertyOptional({
+    enum: OrderStatus,
+    description: "The order's status when the request was refused",
+  })
+  currentStatus?: OrderStatus;
 }
 
 export class ConflictResponseDto extends ErrorResponseDto {
-  @ApiProperty({ example: 409 })
-  declare statusCode: number;
-
   @ApiProperty({
     example:
       'Cannot move order from REVIEW to COMPLETED: the order is not PROCESSING',
   })
   declare message: string;
 
-  @ApiProperty({ example: 'Conflict' })
-  declare error: string;
-
-  @ApiPropertyOptional({
-    enum: OrderStatus,
-    description: "The order's status when the request was refused",
+  @ApiProperty({
+    type: ConflictDetailsDto,
+    nullable: true,
+    description: 'For order conflicts, the order’s current status',
   })
-  currentStatus?: OrderStatus;
+  declare data: ConflictDetailsDto | null;
 }

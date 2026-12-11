@@ -92,7 +92,7 @@ export async function createOrder(ctx: TestContext, user: TestUser) {
     })
     .expect(201);
 
-  return response.body as { id: string; status: string };
+  return response.body.data as { id: string; status: string };
 }
 
 export interface HistoryPage {

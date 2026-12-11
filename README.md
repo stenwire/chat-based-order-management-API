@@ -33,6 +33,30 @@ To call protected endpoints from the page, sign up or sign in with **Try it out*
 
 The JSON document can be imported into Postman, Insomnia or a client generator. An e2e test fails if an endpoint loses its description, response schema, error responses or token requirement.
 
+## Response format
+
+Every REST response, success or error, has the same three fields. The HTTP status code is unchanged.
+
+```json
+{ "status": "success", "message": "Order created", "data": { "id": "3f2b1c9e-…", "status": "REVIEW" } }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `success`; `failed` for request errors (4xx); `error` for server faults (5xx) |
+| `message` | What happened, e.g. `Order created`, `Order 3f2b… not found` |
+| `data` | The result: an object, a list, or `null` when there is nothing to return, as for logout |
+
+On errors, `data` is `null` or holds details:
+
+```json
+{ "status": "failed", "message": "Validation failed", "data": { "errors": ["quantity must not be less than 1"] } }
+{ "status": "failed", "message": "Only orders in REVIEW can be deleted", "data": { "currentStatus": "COMPLETED" } }
+{ "status": "failed", "message": "Unauthorized", "data": null }
+```
+
+Server faults return `{ "status": "error", "message": "Internal server error", "data": null }` and never expose internal details. The Socket.IO chat keeps its own ack and event formats (see [Interacting with the websocket](#interacting-with-the-websocket)).
+
 ## Architecture
 
 ```mermaid
@@ -276,6 +300,8 @@ The e2e tests use their own database (your database name plus `_test`, migrated 
 
 These steps exercise every feature against the Docker stack. Start it with `make docker-up` (API on http://localhost:3000) and run the commands from the repository root in a terminal with `curl` and `jq`. Each run uses new email addresses, so you can repeat it. Any REST step can also be done in Swagger at http://localhost:3000/api/v1/docs.
 
+Every REST response has the form `{ "status", "message", "data" }` (see [Response format](#response-format)), so the commands below read results from `.data`.
+
 ### 1. Accounts and tokens
 
 Set up helpers, two customers and two admins. Admins can't sign up through the API, so they are created with `make create-admin`:
@@ -288,23 +314,23 @@ status() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
 signup() { curl -s -X POST $BASE/auth/signup -H "$J" -d "{\"email\":\"$1-$RUN@example.com\",\"password\":\"password123\",\"name\":\"$1\"}"; }
 signin() { curl -s -X POST $BASE/auth/signin -H "$J" -d "{\"email\":\"$1-$RUN@example.com\",\"password\":\"password123\"}"; }
 
-CUST=$(signup customer); CT=$(echo "$CUST" | jq -r .accessToken)
-ST=$(signup stranger | jq -r .accessToken)
+CUST=$(signup customer); CT=$(echo "$CUST" | jq -r .data.accessToken)
+ST=$(signup stranger | jq -r .data.accessToken)
 make create-admin email=admin1-$RUN@example.com name=Admin1 password=password123
 make create-admin email=admin2-$RUN@example.com name=Admin2 password=password123
-A1=$(signin admin1 | jq -r .accessToken); A2=$(signin admin2 | jq -r .accessToken)
+A1=$(signin admin1 | jq -r .data.accessToken); A2=$(signin admin2 | jq -r .data.accessToken)
 ```
 
 | Check | Command | Expected |
 | --- | --- | --- |
-| Sign-up can't create an admin | `curl -s -X POST $BASE/auth/signup -H "$J" -d "{\"email\":\"x-$RUN@example.com\",\"password\":\"password123\",\"name\":\"X\",\"role\":\"ADMIN\"}" \| jq .message` | `Only USER accounts can sign up; …` |
-| Current user | `curl -s $BASE/auth/me -H "Authorization: Bearer $CT" \| jq .role` | `"USER"` |
+| Sign-up can't create an admin | `curl -s -X POST $BASE/auth/signup -H "$J" -d "{\"email\":\"x-$RUN@example.com\",\"password\":\"password123\",\"name\":\"X\",\"role\":\"ADMIN\"}" \| jq -c '{status, message, errors: .data.errors}'` | `{"status":"failed","message":"Validation failed","errors":["Only USER accounts can sign up; …"]}` |
+| Current user | `curl -s $BASE/auth/me -H "Authorization: Bearer $CT" \| jq -c .` | `{"status":"success","message":"Current user retrieved","data":{…,"role":"USER",…}}` |
 | Access tokens last 15 minutes | `echo $CT \| jq -R 'split(".")[1] \| gsub("-";"+") \| gsub("_";"/") \| @base64d \| fromjson \| .exp - .iat'` | `900` |
-| Refresh needs only the refresh token | `R1=$(echo "$CUST" \| jq -r .refreshToken); NEW=$(curl -s -X POST $BASE/auth/refresh -H "$J" -d "{\"refreshToken\":\"$R1\"}"); echo "$NEW" \| jq 'keys'` | `["accessToken","refreshToken"]` |
+| Refresh needs only the refresh token | `R1=$(echo "$CUST" \| jq -r .data.refreshToken); NEW=$(curl -s -X POST $BASE/auth/refresh -H "$J" -d "{\"refreshToken\":\"$R1\"}"); echo "$NEW" \| jq -c '.data \| keys'` | `["accessToken","refreshToken"]` |
 | A used refresh token is rejected | `status -X POST $BASE/auth/refresh -H "$J" -d "{\"refreshToken\":\"$R1\"}"` | `401` |
 | An access token is not a refresh token | `status -X POST $BASE/auth/refresh -H "$J" -d "{\"refreshToken\":\"$CT\"}"` | `401` |
 | Logout needs a token | `status -X POST $BASE/auth/logout` | `401` |
-| Logout revokes the refresh token | `status -X POST $BASE/auth/logout -H "Authorization: Bearer $CT"`, then refresh with `$(echo "$NEW" \| jq -r .refreshToken)` | `200`, then `401` |
+| Logout revokes the refresh token | `status -X POST $BASE/auth/logout -H "Authorization: Bearer $CT"`, then refresh with `$(echo "$NEW" \| jq -r .data.refreshToken)` | `200`, then `401` |
 | Promote an existing user | `make create-admin email=stranger-$RUN@example.com` | `Promoted …`; the user must sign in again to act as admin |
 
 Run the promotion check last or skip it, since the stranger is used as a non-admin below. The customer's access token keeps working after logout until it expires.
@@ -312,26 +338,26 @@ Run the promotion check last or skip it, since the stranger is used as a non-adm
 ### 2. Orders and admin assignment
 
 ```bash
-O1=$(curl -s -X POST $BASE/orders -H "Authorization: Bearer $CT" -H "$J" -d '{"description":"Desk","specifications":{"size":"L"},"quantity":1}' | jq -r .id)
-O2=$(curl -s -X POST $BASE/orders -H "Authorization: Bearer $CT" -H "$J" -d '{"description":"Chair","specifications":{"size":"M"},"quantity":2}' | jq -r .id)
+O1=$(curl -s -X POST $BASE/orders -H "Authorization: Bearer $CT" -H "$J" -d '{"description":"Desk","specifications":{"size":"L"},"quantity":1}' | jq -r .data.id)
+O2=$(curl -s -X POST $BASE/orders -H "Authorization: Bearer $CT" -H "$J" -d '{"description":"Chair","specifications":{"size":"M"},"quantity":2}' | jq -r .data.id)
 room() { curl -s $BASE/chatrooms/order/$1 -H "Authorization: Bearer $CT"; }
-RID=$(room $O1 | jq -r .id)
-A1_ID=$(curl -s $BASE/auth/me -H "Authorization: Bearer $A1" | jq -r .id)
-[ "$(room $O1 | jq -r .adminId)" = "$A1_ID" ] && { AT=$A1; OT=$A2; } || { AT=$A2; OT=$A1; }   # assigned / other admin
-room $O1 | jq '{status, adminId}'; room $O2 | jq '{status, adminId}'
+RID=$(room $O1 | jq -r .data.id)
+A1_ID=$(curl -s $BASE/auth/me -H "Authorization: Bearer $A1" | jq -r .data.id)
+[ "$(room $O1 | jq -r .data.adminId)" = "$A1_ID" ] && { AT=$A1; OT=$A2; } || { AT=$A2; OT=$A1; }   # assigned / other admin
+room $O1 | jq -c '.data | {status, adminId}'; room $O2 | jq -c '.data | {status, adminId}'
 ```
 
 New orders start in `REVIEW`, and each chat room goes to the admin with the fewest open chats. On a database with no other admins, `O1` and `O2` go to different admins. If your database has older admins with fewer open chats, the orders go to them instead; sign in as one of those admins for the admin steps.
 
 | Check | Command | Expected |
 | --- | --- | --- |
-| Customers see only their own orders | `curl -s $BASE/orders -H "Authorization: Bearer $ST" \| jq length` | `0` |
-| Admins see all orders | `curl -s $BASE/orders -H "Authorization: Bearer $AT" \| jq length` | `2` or more |
+| Customers see only their own orders | `curl -s $BASE/orders -H "Authorization: Bearer $ST" \| jq '.data \| length'` | `0` |
+| Admins see all orders | `curl -s $BASE/orders -H "Authorization: Bearer $AT" \| jq '.data \| length'` | `2` or more |
 | Status can't be set through the general update | `status -X PATCH $BASE/orders/$O1 -H "Authorization: Bearer $CT" -H "$J" -d '{"status":"COMPLETED"}'` | `400` |
-| An order can't complete before its chat closes | `curl -s -X PATCH $BASE/orders/$O1/status -H "Authorization: Bearer $AT" -H "$J" -d '{"status":"COMPLETED"}' \| jq '{statusCode, currentStatus}'` | `409`, `"REVIEW"` |
+| An order can't complete before its chat closes | `curl -s -X PATCH $BASE/orders/$O1/status -H "Authorization: Bearer $AT" -H "$J" -d '{"status":"COMPLETED"}' \| jq -c '{status, currentStatus: .data.currentStatus}'` | `{"status":"failed","currentStatus":"REVIEW"}` (HTTP `409`) |
 | Only `COMPLETED` can be set | `status -X PATCH $BASE/orders/$O1/status -H "Authorization: Bearer $AT" -H "$J" -d '{"status":"PROCESSING"}'` | `400` |
-| A `REVIEW` order can be deleted | `O3=$(curl -s -X POST $BASE/orders -H "Authorization: Bearer $CT" -H "$J" -d '{"description":"Lamp","specifications":{},"quantity":1}' \| jq -r .id); status -X DELETE $BASE/orders/$O3 -H "Authorization: Bearer $CT"` | `200` |
-| Status history | `curl -s $BASE/orders/$O1/history -H "Authorization: Bearer $CT" \| jq -c '.[] \| {from, to}'` | `{"from":null,"to":"REVIEW"}` |
+| A `REVIEW` order can be deleted | `O3=$(curl -s -X POST $BASE/orders -H "Authorization: Bearer $CT" -H "$J" -d '{"description":"Lamp","specifications":{},"quantity":1}' \| jq -r .data.id); status -X DELETE $BASE/orders/$O3 -H "Authorization: Bearer $CT"` | `200` |
+| Status history | `curl -s $BASE/orders/$O1/history -H "Authorization: Bearer $CT" \| jq -c '.data[] \| {from, to}'` | `{"from":null,"to":"REVIEW"}` |
 
 ### 3. Chat rooms over REST
 
@@ -353,8 +379,8 @@ Open `chat.html` in two browser windows. Print the values to paste with `echo $C
 1. **Access control.** Connecting to `O1` with the stranger's token (`$ST`) or the other admin's (`$OT`) shows "Access denied" and disconnects. A made-up token shows "Invalid or expired access token".
 2. **Join.** Connect the customer (`$CT`) in one window and the assigned admin (`$AT`) in the other, both to `O1`. Each loads the chat history, and the status shows when the session expires.
 3. **Messages.** Messages appear in both windows. An empty or whitespace-only message is rejected, and the 11th message within 10 seconds gets a rate-limit error.
-4. **Older messages.** After more than 50 messages, reconnect and press **Load older messages**. Over REST: `curl -s "$BASE/chatrooms/$RID/messages?limit=2" -H "Authorization: Bearer $CT" | jq '{hasMore, nextBefore}'`, then repeat with `&before=<nextBefore>`.
-5. **Reauthenticate.** Get a fresh token with `signin customer | jq -r .accessToken`, paste it into the customer's window and press **Reauthenticate**: the chat shows "Session extended until …". Pasting another user's token is refused, and the session carries on.
+4. **Older messages.** After more than 50 messages, reconnect and press **Load older messages**. Over REST: `curl -s "$BASE/chatrooms/$RID/messages?limit=2" -H "Authorization: Bearer $CT" | jq -c '.data | {hasMore, nextBefore}'`, then repeat with `&before=<nextBefore>`.
+5. **Reauthenticate.** Get a fresh token with `signin customer | jq -r .data.accessToken`, paste it into the customer's window and press **Reauthenticate**: the chat shows "Session extended until …". Pasting another user's token is refused, and the session carries on.
 6. **Expiry.** A window left connected warns at 14 minutes and is disconnected with "Access token expired" at 15.
 7. **Closing.** Check who may close the chat and what summary is accepted, then close it:
    - The other admin can't close it: `status -X PATCH $BASE/chatrooms/$RID/status -H "Authorization: Bearer $OT" -H "$J" -d '{"closingSummary":"x"}'` gives `403`.
@@ -362,21 +388,21 @@ Open `chat.html` in two browser windows. Print the values to paste with `echo $C
 
      ```bash
      close() { curl -s -X PATCH $BASE/chatrooms/$RID/status -H "Authorization: Bearer $AT" -H "$J" -d "{\"closingSummary\":\"$1\"}"; }
-     close '   ' | jq -c .message                                  # ["closingSummary cannot be empty"]
-     close "$(printf 'a%.0s' $(seq 1 1001))" | jq -c .message      # ["closingSummary must be shorter than or equal to 1000 characters"]
-     curl -s $BASE/chatrooms/$RID -H "Authorization: Bearer $CT" | jq -r .status   # OPEN
+     close '   ' | jq -c .data.errors                               # ["closingSummary cannot be empty"]
+     close "$(printf 'a%.0s' $(seq 1 1001))" | jq -c .data.errors   # ["closingSummary must be shorter than or equal to 1000 characters"]
+     curl -s $BASE/chatrooms/$RID -H "Authorization: Bearer $CT" | jq -r .data.status   # OPEN
      ```
 
      `chat.html` doesn't send an empty or whitespace-only summary at all. A summary over 1,000 characters pasted into its Close Chat box is refused with the same length error, and the chat stays open.
    - Close it in the assigned admin's window with a summary such as `  Agreed on the oak desk  `. Both windows show the summary, without the surrounding spaces, and disconnect. Reconnecting is refused, and `O1` is now `PROCESSING`.
-   - Or close it over REST instead: `close '  Agreed on the oak desk  ' | jq -c '{status, closingSummary}'` gives `{"status":"CLOSED","closingSummary":"Agreed on the oak desk"}`.
+   - Or close it over REST instead: `close '  Agreed on the oak desk  ' | jq -c '.data | {status, closingSummary}'` gives `{"status":"CLOSED","closingSummary":"Agreed on the oak desk"}`.
    - Closing an already closed chat returns `200` and changes nothing, even with a different summary.
 
 ### 5. Completing the order
 
 ```bash
 for i in 1 2; do status -X PATCH $BASE/orders/$O1/status -H "Authorization: Bearer $AT" -H "$J" -d '{"status":"COMPLETED"}' & done; wait
-curl -s $BASE/orders/$O1/history -H "Authorization: Bearer $CT" | jq -c '.[] | {from, to, actorId}'
+curl -s $BASE/orders/$O1/history -H "Authorization: Bearer $CT" | jq -c '.data[] | {from, to, actorId}'
 status -X DELETE $BASE/orders/$O1 -H "Authorization: Bearer $CT"
 ```
 
@@ -430,12 +456,14 @@ make run-e2e-test   # e2e tests, against their own database and RabbitMQ vhost
 - Sign-up only creates `USER` accounts; admins are created or promoted with `make create-admin`.
 - The `chat.html` test client can reauthenticate before its token expires and connect to any server URL.
 - The Swagger docs cover every endpoint's request, response and error schemas, and the WebSocket protocol.
+- Every REST response, success or error, uses one format: `{ status, message, data }`.
 - CI runs lint, build, unit and e2e tests. The e2e tests use their own database and RabbitMQ vhost, and the API applies migrations on startup.
 
 ### Breaking changes
 
 Changes that existing clients must adapt to:
 
+- **Response format.** Every REST response is now wrapped as `{ status, message, data }` (see [Response format](#response-format)). The result moves into `data`, for example `accessToken` is now `data.accessToken`. Errors no longer have `statusCode` and `error`: `status` is `failed` or `error`, validation messages move from `message` to `data.errors`, and `currentStatus` moves to `data.currentStatus`. Socket acks and events are unchanged.
 - **WebSocket authentication.** The handshake now requires an access token in `auth.token` (or an `Authorization: Bearer` header). The `uid` query parameter is ignored. Admins can only join rooms they are assigned to.
 - **Closing a chat.** Only the admin assigned to the room can close it, over the socket (`closeChat`) or `PATCH /api/v1/chatrooms/:id/status`. Other admins get `403`. Closing over REST now also moves the order to `PROCESSING`, as the socket close always did. Closing a room that is already closed returns success and changes nothing; the REST route used to return `400`. Over REST, `closingSummary` now follows the socket's rules: it is trimmed and must be 1 to 1,000 characters, so a whitespace-only or longer summary returns `400`.
 - **Order status changes.** `PATCH /api/v1/orders/:id` rejects `status` with `400`, and ignores a client-supplied `id` (as does order creation). `PATCH /api/v1/orders/:id/status` accepts only `COMPLETED`; any other value gets `400`, because `REVIEW → PROCESSING` happens only when the assigned admin closes the chat. An order that is not `PROCESSING` with a `CLOSED` chat gets `409 Conflict` (was `403`), with `currentStatus` in the body.

@@ -20,7 +20,8 @@ import {
   GetRefreshToken,
 } from './decorators/get-current-user.decorator';
 import { Public } from './decorators/public.decorator';
-import { ApiTags, ApiResponse, ApiBody, ApiOperation } from '@nestjs/swagger';
+import { SuccessResponse } from '../common/http/response-envelope';
+import { ApiTags, ApiBody, ApiOperation } from '@nestjs/swagger';
 import {
   ApiAccessToken,
   ApiError,
@@ -41,10 +42,10 @@ export class AuthController {
     description:
       'Creates a `USER` account and signs it in. Admin accounts cannot be created here; asking for `role: ADMIN` returns 400.',
   })
-  @ApiResponse({
+  @SuccessResponse('Account created', {
     status: HttpStatus.CREATED,
-    description: 'Account created; tokens for it',
     type: TokenDto,
+    description: 'Account created; tokens for it',
   })
   @ApiValidationError('Invalid fields, or `role` is not `USER`')
   @ApiError(HttpStatus.CONFLICT, 'Email already exists')
@@ -59,10 +60,10 @@ export class AuthController {
     description:
       'Returns a new token pair. Any refresh token issued earlier to this user stops working.',
   })
-  @ApiResponse({
+  @SuccessResponse('Signed in', {
     status: HttpStatus.CREATED,
-    description: 'Signed in',
     type: TokenDto,
+    description: 'Signed in',
   })
   @ApiValidationError()
   @ApiError(HttpStatus.UNAUTHORIZED, 'Wrong email or password')
@@ -78,10 +79,10 @@ export class AuthController {
   })
   @UseGuards(JwtRefreshAuthGuard)
   @ApiBody({ type: RefreshTokenDto })
-  @ApiResponse({
+  @SuccessResponse('Tokens refreshed', {
     status: HttpStatus.CREATED,
-    description: 'A new token pair',
     type: TokenDto,
+    description: 'A new token pair',
   })
   @ApiError(
     HttpStatus.UNAUTHORIZED,
@@ -103,10 +104,7 @@ export class AuthController {
   })
   @UseGuards(JwtAuthGuard)
   @ApiAccessToken()
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'Logged out; the response has no body',
-  })
+  @SuccessResponse('Logged out', { description: 'Logged out; `data` is null' })
   async logout(@GetCurrentUser('id') userId: string) {
     return this.authService.logout(userId);
   }
@@ -119,10 +117,9 @@ export class AuthController {
   })
   @UseGuards(JwtAuthGuard)
   @ApiAccessToken()
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'The user the access token belongs to',
+  @SuccessResponse('Current user retrieved', {
     type: CurrentUserDto,
+    description: 'The user the access token belongs to',
   })
   async getCurrentUser(@GetCurrentUser('id') userId: string) {
     return this.authService.getCurrentUser(userId);

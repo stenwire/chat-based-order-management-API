@@ -23,8 +23,9 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
-import { ApiOperation, ApiTags, ApiResponse, ApiParam } from '@nestjs/swagger';
+import { ApiOperation, ApiTags, ApiParam } from '@nestjs/swagger';
 import { GetCurrentUser } from '../auth/decorators/get-current-user.decorator';
+import { SuccessResponse } from '../common/http/response-envelope';
 import { ChatRoomDetailsDto } from './dto/chatroom-details.dto';
 import { MessagePageDto } from '../chats/dto/message.dto';
 import {
@@ -57,7 +58,10 @@ export class ChatRoomsController {
     description:
       'Every room with its order, customer, assigned admin and messages. Messages here omit `user`.',
   })
-  @ApiResponse({ status: HttpStatus.OK, type: [ChatRoomDetailsDto] })
+  @SuccessResponse('Chat rooms retrieved', {
+    type: ChatRoomDetailsDto,
+    isArray: true,
+  })
   @ApiForbidden('Not an admin')
   @Roles(UserRole.ADMIN)
   async findAll(@GetCurrentUser() user: { id: string; role: UserRole }) {
@@ -71,7 +75,7 @@ export class ChatRoomsController {
       'The room with its order, customer, assigned admin and every message. For its customer and admins.',
   })
   @ApiRoomId()
-  @ApiResponse({ status: HttpStatus.OK, type: ChatRoomDetailsDto })
+  @SuccessResponse('Chat room retrieved', { type: ChatRoomDetailsDto })
   @ApiForbidden(NOT_YOURS)
   @ApiNotFound('Chat room')
   async findOne(
@@ -96,10 +100,9 @@ export class ChatRoomsController {
       '`closingSummary` is trimmed, then must be 1 to 1,000 characters; the socket applies the same rule. Closing a closed room returns 200 and changes nothing, even with a different summary.',
   })
   @ApiRoomId()
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'The closed room',
+  @SuccessResponse('Chat closed', {
     type: ChatRoomDetailsDto,
+    description: 'The closed room',
   })
   @ApiValidationError(
     '`closingSummary` is missing, empty after trimming, or longer than 1,000 characters',
@@ -135,10 +138,9 @@ export class ChatRoomsController {
       'Assigns a room that has no admin (its order was placed while no admin existed) to the caller. Claiming a room you already hold changes nothing.',
   })
   @ApiRoomId()
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'Claimed, or already yours',
+  @SuccessResponse('Chat room claimed', {
     type: ChatRoomDetailsDto,
+    description: 'Claimed, or already yours',
   })
   @ApiForbidden('Not an admin')
   @ApiNotFound('Chat room')
@@ -154,7 +156,7 @@ export class ChatRoomsController {
       "Returns the newest page first, with messages oldest first within the page. For older pages, pass the previous `nextBefore` as `before` until `hasMore` is false. For the room's customer and admins.",
   })
   @ApiRoomId()
-  @ApiResponse({ status: HttpStatus.OK, type: MessagePageDto })
+  @SuccessResponse('Messages retrieved', { type: MessagePageDto })
   @ApiValidationError(
     '`limit` outside 1-50, or `before` is not a message in this room',
   )
@@ -176,7 +178,7 @@ export class ChatRoomsController {
       "Looks the room up by its order ID. For the order's customer and admins.",
   })
   @ApiParam({ name: 'orderId', description: 'Order ID', format: 'uuid' })
-  @ApiResponse({ status: HttpStatus.OK, type: ChatRoomDetailsDto })
+  @SuccessResponse('Chat room retrieved', { type: ChatRoomDetailsDto })
   @ApiForbidden("Not the order's customer or an admin")
   @ApiNotFound('Order or chat room')
   async findByOrderId(
