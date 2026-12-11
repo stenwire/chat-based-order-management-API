@@ -67,7 +67,7 @@ describe('Order state machine (e2e)', () => {
     expect(await statusOf(id)).toBe(PROCESSING);
 
     const response = await setStatus(id, COMPLETED).expect(200);
-    expect(response.body.status).toBe(COMPLETED);
+    expect(response.body.data.status).toBe(COMPLETED);
   });
 
   describe('PATCH /orders/:id/status rejects illegal transitions', () => {
@@ -86,7 +86,7 @@ describe('Order state machine (e2e)', () => {
       const response = await setStatus(id, to).expect(code);
 
       if (code === 409) {
-        expect(response.body.currentStatus).toBe(from);
+        expect(response.body.data.currentStatus).toBe(from);
       }
       expect(await statusOf(id)).toBe(from);
     });
@@ -132,7 +132,7 @@ describe('Order state machine (e2e)', () => {
         .send({ status: COMPLETED })
         .expect(400);
 
-      expect(response.body.message).toContain(
+      expect(response.body.data.errors).toContain(
         'status cannot be changed here; use PATCH /orders/:id/status',
       );
       expect(await statusOf(id)).toBe(REVIEW);
@@ -147,7 +147,7 @@ describe('Order state machine (e2e)', () => {
         .send({ description: 'Updated', id: 'hijacked-id' })
         .expect(200);
 
-      expect(response.body).toMatchObject({ id, description: 'Updated' });
+      expect(response.body.data).toMatchObject({ id, description: 'Updated' });
     });
   });
 
@@ -162,7 +162,7 @@ describe('Order state machine (e2e)', () => {
     expect(codes).toEqual([200, 409, 409, 409, 409]);
     responses
       .filter((r) => r.status === 409)
-      .forEach((r) => expect(r.body.currentStatus).toBe(COMPLETED));
+      .forEach((r) => expect(r.body.data.currentStatus).toBe(COMPLETED));
     expect(await statusOf(id)).toBe(COMPLETED);
   });
 
@@ -212,7 +212,7 @@ describe('Order state machine (e2e)', () => {
         .set('Authorization', `Bearer ${owner.token}`)
         .expect(409);
 
-      expect(response.body.currentStatus).toBe(PROCESSING);
+      expect(response.body.data.currentStatus).toBe(PROCESSING);
       expect(await statusOf(id)).toBe(PROCESSING);
     });
   });
@@ -226,7 +226,9 @@ describe('Order state machine (e2e)', () => {
     it('records every change with its actor, oldest first', async () => {
       const id = await orderIn(COMPLETED);
 
-      const { body } = await history(id, owner).expect(200);
+      const {
+        body: { data: body },
+      } = await history(id, owner).expect(200);
 
       expect(body).toEqual([
         { from: null, to: REVIEW, actorId: owner.id, at: expect.any(String) },
@@ -251,7 +253,9 @@ describe('Order state machine (e2e)', () => {
       const { id } = await createOrder(ctx, owner);
       await setStatus(id, COMPLETED).expect(409);
 
-      const { body } = await history(id, owner).expect(200);
+      const {
+        body: { data: body },
+      } = await history(id, owner).expect(200);
 
       expect(body).toHaveLength(1);
     });

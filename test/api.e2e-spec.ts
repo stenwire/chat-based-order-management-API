@@ -129,6 +129,10 @@ describe('E2E Tests', () => {
         })
         .expect(HttpStatus.BAD_REQUEST);
 
+      expect(response.body).toMatchObject({
+        statusCode: 400,
+        error: 'Bad Request',
+      });
       expect(response.body.message).toEqual([
         expect.stringContaining('Only USER accounts can sign up'),
       ]);
@@ -161,7 +165,8 @@ describe('E2E Tests', () => {
         })
         .expect(HttpStatus.CREATED);
 
-      expect(response.body).toMatchObject({
+      // Sign-in keeps its original, unwrapped format.
+      expect(response.body).toEqual({
         accessToken: expect.any(String),
         refreshToken: expect.any(String),
       });
@@ -196,7 +201,7 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.regular.token}`)
         .expect(HttpStatus.OK);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         id: testData.users.regular.id,
         email: testData.users.regular.email,
       });
@@ -306,7 +311,7 @@ describe('E2E Tests', () => {
         })
         .expect(HttpStatus.CREATED);
 
-      return response.body.id;
+      return response.body.data.id;
     };
 
     it('should create multiple orders', async () => {
@@ -324,7 +329,7 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.regular.token}`)
         .expect(HttpStatus.OK);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         description: 'Test Order Description',
         status: OrderStatus.REVIEW,
       });
@@ -336,8 +341,8 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.admin.token}`)
         .expect(HttpStatus.OK);
 
-      expect(Array.isArray(response.body)).toBeTruthy();
-      expect(response.body.length).toBeGreaterThan(0);
+      expect(Array.isArray(response.body.data)).toBeTruthy();
+      expect(response.body.data.length).toBeGreaterThan(0);
     });
 
     it('should get user orders', async () => {
@@ -346,9 +351,9 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.regular.token}`)
         .expect(HttpStatus.OK);
 
-      expect(Array.isArray(response.body)).toBeTruthy();
+      expect(Array.isArray(response.body.data)).toBeTruthy();
       expect(
-        response.body.every(
+        response.body.data.every(
           (order) => order.userId === testData.users.regular.id,
         ),
       ).toBeTruthy();
@@ -386,7 +391,10 @@ describe('E2E Tests', () => {
         .send({ status: OrderStatus.COMPLETED })
         .expect(HttpStatus.OK);
 
-      expect(response.body).toHaveProperty('status', OrderStatus.COMPLETED);
+      expect(response.body.data).toHaveProperty(
+        'status',
+        OrderStatus.COMPLETED,
+      );
     });
   });
 
@@ -406,8 +414,8 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.admin.token}`)
         .expect(HttpStatus.OK);
 
-      expect(Array.isArray(response.body)).toBeTruthy();
-      expect(response.body.length).toBeGreaterThan(0);
+      expect(Array.isArray(response.body.data)).toBeTruthy();
+      expect(response.body.data.length).toBeGreaterThan(0);
     });
 
     it('should throw 404 for non-existent chat room', () => {
@@ -423,7 +431,7 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.regular.token}`)
         .expect(HttpStatus.OK);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         id: testData.chatRooms.second,
         orderId: testData.orders.second,
       });
@@ -449,7 +457,7 @@ describe('E2E Tests', () => {
         .set('Authorization', `Bearer ${testData.users.regular.token}`)
         .expect(HttpStatus.OK);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         orderId: testData.orders.second,
         status: ChatRoomStatus.OPEN,
       });
@@ -475,11 +483,11 @@ describe('E2E Tests', () => {
         .patch(`${chatRoomsEndpoint}/${testData.chatRooms.second}/status`)
         .set('Authorization', `Bearer ${testData.users.admin.token}`)
         .send({
-          closingSummary: 'Chat completed successfully',
+          closingSummary: '  Chat completed successfully  ',
         })
         .expect(HttpStatus.OK);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         status: ChatRoomStatus.CLOSED,
         closingSummary: 'Chat completed successfully',
       });

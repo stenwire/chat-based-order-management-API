@@ -1,13 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ChatRoomsController } from './chatrooms.controller';
 import { ChatRoomsService } from './chatrooms.service';
-import { UpdateChatRoomDto } from './dto/update-chatroom.dto';
+import { CloseChatDto } from '../chats/dto/close-chat.dto';
 import { ChatRoomStatus } from '@prisma/client';
-import {
-  BadRequestException,
-  ForbiddenException,
-  NotFoundException,
-} from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ChatsGateway } from '../chats/chats.gateway';
 import { ChatsService } from '../chats/chats.service';
 import { UserRole } from '@prisma/client';
@@ -129,10 +125,7 @@ describe('ChatroomsController', () => {
   });
 
   describe('closeChatRoom', () => {
-    const updateDto: UpdateChatRoomDto = {
-      status: ChatRoomStatus.CLOSED,
-      closingSummary: 'Chat closed',
-    };
+    const updateDto: CloseChatDto = { closingSummary: 'Chat closed' };
     const closedRoom = {
       ...mockChatRoom,
       status: ChatRoomStatus.CLOSED,
@@ -155,17 +148,6 @@ describe('ChatroomsController', () => {
       );
       expect(result.status).toBe(ChatRoomStatus.CLOSED);
       expect(result.closingSummary).toBe('Chat closed');
-    });
-
-    it('should throw BadRequestException when closing summary is missing', async () => {
-      await expect(
-        controller.closeChatRoom(
-          '1',
-          { status: ChatRoomStatus.CLOSED },
-          'admin-1',
-        ),
-      ).rejects.toThrow(BadRequestException);
-      expect(mockChatsGateway.closeChat).not.toHaveBeenCalled();
     });
 
     it('propagates NotFoundException when chat room not found', async () => {

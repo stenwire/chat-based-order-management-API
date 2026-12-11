@@ -2,34 +2,39 @@ import { ApiProperty } from '@nestjs/swagger';
 import { ChatRoomStatus } from '@prisma/client';
 
 export class ChatRoomResponseDto {
-  @ApiProperty({ example: '123e4567-e89b-12d3-a456-426614174000' })
+  @ApiProperty({ format: 'uuid' })
   id: string;
 
-  @ApiProperty({ example: ChatRoomStatus.OPEN })
+  @ApiProperty({
+    enum: ChatRoomStatus,
+    description: 'Becomes `CLOSED` when the assigned admin closes the chat',
+  })
   status: ChatRoomStatus;
 
   @ApiProperty({
-    example: 'Summary of why the chat room was closed',
-    required: false,
+    nullable: true,
+    example: 'Agreed on two oak desks, delivery next week',
+    description: "The admin's summary, set when the chat is closed",
   })
-  closingSummary?: string;
+  closingSummary: string | null;
 
-  @ApiProperty({ example: '2024-01-01T12:00:00.000Z' })
+  @ApiProperty()
   createdAt: Date;
 
-  @ApiProperty({ example: '2024-01-01T12:00:00.000Z' })
+  @ApiProperty()
   updatedAt: Date;
 
-  @ApiProperty({ example: 'order123' })
+  @ApiProperty({ format: 'uuid' })
   orderId: string;
 
   @ApiProperty({
-    example: 'admin123',
+    format: 'uuid',
     nullable: true,
-    description: 'Null until an admin claims the room',
+    description:
+      'The assigned admin; null if no admin existed when the order was created, until one claims it',
   })
   adminId: string | null;
 
-  @ApiProperty({ example: 'user123' })
+  @ApiProperty({ format: 'uuid', description: 'The customer' })
   userId: string;
 }

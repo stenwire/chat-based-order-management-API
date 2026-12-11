@@ -16,6 +16,6 @@ describe('AppController (e2e)', () => {
     return request(ctx.app.getHttpServer())
       .get(API)
       .expect(401)
-      .expect({ message: 'Unauthorized', statusCode: 401 });
+      .expect({ status: 'failed', message: 'Unauthorized', data: null });
   });
 });

@@ -141,10 +141,10 @@ describe('Reliable, paginated chat (e2e)', () => {
         .set('Authorization', `Bearer ${user.token}`);
 
     it('pages the same way as the socket', async () => {
-      const first = (await page(owner).expect(200)).body;
+      const first = (await page(owner).expect(200)).body.data;
       const second = (
         await page(owner, `?before=${first.nextBefore}&limit=30`).expect(200)
-      ).body;
+      ).body.data;
 
       expect(ids(first)).toEqual(allIds.slice(-50));
       expect(ids(second)).toEqual(allIds.slice(-80, -50));

@@ -372,6 +372,30 @@ describe('Chat socket (e2e)', () => {
       await closeViaRest(unassignedAdmin, 'Not mine').expect(403);
     });
 
+    it.each([
+      ['a whitespace-only', '   ', 'closingSummary cannot be empty'],
+      [
+        'an oversized',
+        'a'.repeat(1001),
+        'closingSummary must be shorter than or equal to 1000 characters',
+      ],
+    ])(
+      'rejects %s summary over REST, as the socket does, and keeps the room open',
+      async (_, closingSummary, error) => {
+        const response = await closeViaRest(admin, closingSummary).expect(400);
+
+        expect(response.body).toMatchObject({
+          status: 'failed',
+          message: 'Validation failed',
+          data: { errors: [error] },
+        });
+        const room = await ctx.prisma.chatRoom.findUniqueOrThrow({
+          where: { id: roomId },
+        });
+        expect(room.status).toBe(ChatRoomStatus.OPEN);
+      },
+    );
+
     it('lets the assigned admin close it and moves the order to PROCESSING', async () => {
       const { socket: ownerSocket } = await connect({
         orderId: closingOrderId,
@@ -415,7 +439,7 @@ describe('Chat socket (e2e)', () => {
 
       const response = await closeViaRest(admin, 'Second summary').expect(200);
 
-      expect(response.body).toMatchObject({
+      expect(response.body.data).toMatchObject({
         status: ChatRoomStatus.CLOSED,
         closingSummary: 'Resolved',
       });

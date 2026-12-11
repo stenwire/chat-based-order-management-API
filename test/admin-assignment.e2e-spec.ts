@@ -106,7 +106,7 @@ describe('Admin assignment (e2e)', () => {
     it('assigns the room to the claiming admin, who can then join', async () => {
       const response = await claim(roomId, admin).expect(200);
 
-      expect(response.body.adminId).toBe(admin.id);
+      expect(response.body.data.adminId).toBe(admin.id);
       const { history, error, socket } = await connectChat(ctx.baseUrl, {
         orderId,
         token: admin.token,
@@ -123,7 +123,7 @@ describe('Admin assignment (e2e)', () => {
       ]);
 
       expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
-      const winner = responses.find((r) => r.status === 200)!.body.adminId;
+      const winner = responses.find((r) => r.status === 200)!.body.data.adminId;
       expect((await roomFor(orderId)).adminId).toBe(winner);
     });
 
