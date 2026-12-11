@@ -19,6 +19,14 @@ export const DOCS_PATH = `${API_PREFIX}/docs`;
 const DESCRIPTION = `
 Customers place orders; each order opens a real-time chat with an admin. When the admin closes the chat with a summary, the order moves to \`PROCESSING\`, and the admin then marks it \`COMPLETED\`.
 
+## Live demo
+| What | Value |
+| --- | --- |
+| Swagger docs | https://orders.dubem.xyz/api/v1/docs |
+| REST base | \`https://orders.dubem.xyz/api/v1\` |
+| Socket.IO | \`https://orders.dubem.xyz\` with path \`/api/v1/chat\` |
+| Demo admin | \`admin@orders.dubem.xyz\` / \`DemoAdmin2026\` |
+
 ## Authentication
 - Sign up (customers only) or sign in to get an **access token** (15 minutes) and a **refresh token** (7 days).
 - Send the access token as \`Authorization: Bearer <token>\`. In this page, press **Authorize** and paste it.

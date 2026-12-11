@@ -15,6 +15,15 @@ Built with NestJS, TypeScript, Prisma, PostgreSQL, Socket.IO, Redis and RabbitMQ
 
 ---
 
+## Live demo
+
+| What | Value |
+| --- | --- |
+| Swagger docs | https://orders.dubem.xyz/api/v1/docs |
+| REST base | `https://orders.dubem.xyz/api/v1` |
+| Socket.IO | `https://orders.dubem.xyz` with path `/api/v1/chat` |
+| Demo admin | `admin@orders.dubem.xyz` / `DemoAdmin2026` |
+
 ## API docs (Swagger)
 
 With the app running (see [Project setup](#project-setup)):
