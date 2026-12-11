@@ -356,7 +356,21 @@ Open `chat.html` in two browser windows. Print the values to paste with `echo $C
 4. **Older messages.** After more than 50 messages, reconnect and press **Load older messages**. Over REST: `curl -s "$BASE/chatrooms/$RID/messages?limit=2" -H "Authorization: Bearer $CT" | jq '{hasMore, nextBefore}'`, then repeat with `&before=<nextBefore>`.
 5. **Reauthenticate.** Get a fresh token with `signin customer | jq -r .accessToken`, paste it into the customer's window and press **Reauthenticate**: the chat shows "Session extended until …". Pasting another user's token is refused, and the session carries on.
 6. **Expiry.** A window left connected warns at 14 minutes and is disconnected with "Access token expired" at 15.
-7. **Closing.** The other admin can't close the chat: `status -X PATCH $BASE/chatrooms/$RID/status -H "Authorization: Bearer $OT" -H "$J" -d '{"closingSummary":"x"}'` gives `403`. In the assigned admin's window, enter a summary and press **Close Chat**: both windows show the summary and disconnect, reconnecting is refused, and `O1` is now `PROCESSING`. You can also close over REST with the assigned admin's token (`$AT`); closing an already closed chat returns `200` and changes nothing.
+7. **Closing.** Check who may close the chat and what summary is accepted, then close it:
+   - The other admin can't close it: `status -X PATCH $BASE/chatrooms/$RID/status -H "Authorization: Bearer $OT" -H "$J" -d '{"closingSummary":"x"}'` gives `403`.
+   - The summary is trimmed and must then be 1 to 1,000 characters, over REST and the socket alike. Each of these returns `400` and leaves the room `OPEN`:
+
+     ```bash
+     close() { curl -s -X PATCH $BASE/chatrooms/$RID/status -H "Authorization: Bearer $AT" -H "$J" -d "{\"closingSummary\":\"$1\"}"; }
+     close '   ' | jq -c .message                                  # ["closingSummary cannot be empty"]
+     close "$(printf 'a%.0s' $(seq 1 1001))" | jq -c .message      # ["closingSummary must be shorter than or equal to 1000 characters"]
+     curl -s $BASE/chatrooms/$RID -H "Authorization: Bearer $CT" | jq -r .status   # OPEN
+     ```
+
+     `chat.html` doesn't send an empty or whitespace-only summary at all. A summary over 1,000 characters pasted into its Close Chat box is refused with the same length error, and the chat stays open.
+   - Close it in the assigned admin's window with a summary such as `  Agreed on the oak desk  `. Both windows show the summary, without the surrounding spaces, and disconnect. Reconnecting is refused, and `O1` is now `PROCESSING`.
+   - Or close it over REST instead: `close '  Agreed on the oak desk  ' | jq -c '{status, closingSummary}'` gives `{"status":"CLOSED","closingSummary":"Agreed on the oak desk"}`.
+   - Closing an already closed chat returns `200` and changes nothing, even with a different summary.
 
 ### 5. Completing the order
 
