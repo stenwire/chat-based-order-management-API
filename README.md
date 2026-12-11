@@ -381,7 +381,7 @@ make run-e2e-test   # e2e tests, against their own database and RabbitMQ vhost
 ### December 2026 hardening
 
 - The WebSocket handshake requires an access token; only the order's owner and the room's assigned admin can join.
-- Only the assigned admin can close a chat, over the socket or REST. Closing is idempotent and moves the order to `PROCESSING` in the same transaction.
+- Only the assigned admin can close a chat, over the socket or REST, and both validate the closing summary the same way. Closing is idempotent and moves the order to `PROCESSING` in the same transaction.
 - One order state machine, enforced with conditional writes: concurrent transitions get `409`, and the general order update can no longer change status. Deleting orders in `REVIEW` works again.
 - Socket messages and closing summaries are validated, trimmed and length-capped, messages are rate-limited per socket, and every socket error is returned in the ack.
 - New chats go to the admin with the fewest open chats. Orders can be created when no admin exists, and admins claim unassigned chats.
@@ -405,7 +405,7 @@ make run-e2e-test   # e2e tests, against their own database and RabbitMQ vhost
 Changes that existing clients must adapt to:
 
 - **WebSocket authentication.** The handshake now requires an access token in `auth.token` (or an `Authorization: Bearer` header). The `uid` query parameter is ignored. Admins can only join rooms they are assigned to.
-- **Closing a chat.** Only the admin assigned to the room can close it, over the socket (`closeChat`) or `PATCH /api/v1/chatrooms/:id/status`. Other admins get `403`. Closing over REST now also moves the order to `PROCESSING`, as the socket close always did. Closing a room that is already closed returns success and changes nothing; the REST route used to return `400`.
+- **Closing a chat.** Only the admin assigned to the room can close it, over the socket (`closeChat`) or `PATCH /api/v1/chatrooms/:id/status`. Other admins get `403`. Closing over REST now also moves the order to `PROCESSING`, as the socket close always did. Closing a room that is already closed returns success and changes nothing; the REST route used to return `400`. Over REST, `closingSummary` now follows the socket's rules: it is trimmed and must be 1 to 1,000 characters, so a whitespace-only or longer summary returns `400`.
 - **Order status changes.** `PATCH /api/v1/orders/:id` rejects `status` with `400`, and ignores a client-supplied `id` (as does order creation). `PATCH /api/v1/orders/:id/status` accepts only `COMPLETED`; any other value gets `400`, because `REVIEW → PROCESSING` happens only when the assigned admin closes the chat. An order that is not `PROCESSING` with a `CLOSED` chat gets `409 Conflict` (was `403`), with `currentStatus` in the body.
 - **Deleting orders.** Deleting a `REVIEW` order now works and also removes its chat room and messages; before, it always failed. Deleting an order past `REVIEW` returns `409` (was `403`).
 - **Socket payloads.** `message` now takes `{ content }` and `closeChat` takes `{ closingSummary }` instead of a bare string. Failures are always acked as `{ success: false, error }`, and unexpected server errors are reported as `Internal server error` instead of the raw error text.

@@ -10,7 +10,6 @@ import {
   Param,
   UseGuards,
   NotFoundException,
-  BadRequestException,
   HttpStatus,
   ForbiddenException,
 } from '@nestjs/common';
@@ -19,7 +18,7 @@ import { OrdersService } from '../orders/orders.service';
 import { ChatsGateway } from '../chats/chats.gateway';
 import { ChatsService } from '../chats/chats.service';
 import { HistoryQueryDto } from '../chats/dto/history-query.dto';
-import { UpdateChatRoomDto } from './dto/update-chatroom.dto';
+import { CloseChatDto } from '../chats/dto/close-chat.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -101,25 +100,21 @@ export class ChatRoomsController {
     description: 'The closed room',
     type: ChatRoomDetailsDto,
   })
-  @ApiValidationError('`closingSummary` is missing or empty')
+  @ApiValidationError(
+    '`closingSummary` is missing, empty after trimming, or longer than 1,000 characters',
+  )
   @ApiForbidden('Not the admin assigned to this room')
   @ApiNotFound('Chat room')
   @ApiConflict('The order is no longer in `REVIEW`')
   @Roles(UserRole.ADMIN)
   async closeChatRoom(
     @Param('id') id: string,
-    @Body() updateChatRoomDto: UpdateChatRoomDto,
+    // Same rules as the socket's closeChat; transform applies the trim.
+    @Body(new ValidationPipe({ whitelist: true, transform: true }))
+    { closingSummary }: CloseChatDto,
     @GetCurrentUser('id') adminId: string,
   ) {
-    if (!updateChatRoomDto.closingSummary) {
-      throw new BadRequestException('Closing summary is required');
-    }
-
-    await this.chatsGateway.closeChat(
-      { id },
-      adminId,
-      updateChatRoomDto.closingSummary,
-    );
+    await this.chatsGateway.closeChat({ id }, adminId, closingSummary);
 
     return this.chatRoomsService.findOne(id);
   }

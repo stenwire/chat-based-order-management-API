@@ -475,7 +475,7 @@ describe('E2E Tests', () => {
         .patch(`${chatRoomsEndpoint}/${testData.chatRooms.second}/status`)
         .set('Authorization', `Bearer ${testData.users.admin.token}`)
         .send({
-          closingSummary: 'Chat completed successfully',
+          closingSummary: '  Chat completed successfully  ',
         })
         .expect(HttpStatus.OK);
 
