@@ -66,7 +66,7 @@ Any failure is acked as \`SocketFailureAckDto\`. Each socket may send at most 10
 | \`error\` | \`SocketErrorDto\` | The connection was refused, or the access token expired; the socket is then disconnected |
 
 ## Response format
-Every REST response, success or error, has the same shape:
+Every REST response, success or error, has the same shape, except \`POST /auth/signin\`, which keeps its original format (the tokens directly, and \`{ statusCode, message, error }\` on errors):
 
 \`\`\`json
 { "status": "success", "message": "Order created", "data": { "id": "…" } }

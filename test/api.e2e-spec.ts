@@ -167,16 +167,15 @@ describe('E2E Tests', () => {
         })
         .expect(HttpStatus.CREATED);
 
-      expect(response.body.data).toMatchObject({
+      // Sign-in keeps its original, unwrapped format.
+      expect(response.body).toEqual({
         accessToken: expect.any(String),
         refreshToken: expect.any(String),
       });
     });
 
     it('logs out the signed-in user and revokes their refresh token', async () => {
-      const {
-        body: { data: body },
-      } = await request(app.getHttpServer())
+      const { body } = await request(app.getHttpServer())
         .post(`${authEndpoint}/signin`)
         .send({ email: 'newuser@example.com', password: 'password123' })
         .expect(HttpStatus.CREATED);
@@ -504,9 +503,7 @@ describe('E2E Tests', () => {
   // Last: the admins created here would take new orders from testData's admin.
   describe('Admin accounts', () => {
     const signIn = async (email: string) => {
-      const {
-        body: { data: body },
-      } = await request(app.getHttpServer())
+      const { body } = await request(app.getHttpServer())
         .post(`${API}/auth/signin`)
         .send({ email, password: 'password123' })
         .expect(HttpStatus.CREATED);

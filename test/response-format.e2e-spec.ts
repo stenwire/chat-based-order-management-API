@@ -74,6 +74,69 @@ describe('REST response format (e2e)', () => {
     });
   });
 
+  describe('sign-in, which keeps its original format', () => {
+    const signIn = (body: string | object) =>
+      http()
+        .post(`${API}/auth/signin`)
+        .set('Content-Type', 'application/json')
+        .send(body);
+
+    beforeAll(async () => {
+      await http()
+        .post(`${API}/auth/signup`)
+        .send({
+          email: 'signin-format@example.com',
+          password: 'password123',
+          name: 'Format',
+        })
+        .expect(201);
+    });
+
+    it('returns the tokens unwrapped', async () => {
+      const { body } = await signIn({
+        email: 'signin-format@example.com',
+        password: 'password123',
+      }).expect(201);
+
+      expect(body).toEqual({
+        accessToken: expect.any(String),
+        refreshToken: expect.any(String),
+      });
+    });
+
+    it("returns Nest's error body for a wrong password", async () => {
+      const { body } = await signIn({
+        email: 'signin-format@example.com',
+        password: 'wrong-password',
+      }).expect(401);
+
+      expect(body).toEqual({
+        statusCode: 401,
+        message: 'Invalid credentials',
+        error: 'Unauthorized',
+      });
+    });
+
+    it("returns Nest's error body for invalid fields", async () => {
+      const { body } = await signIn({ email: 'not-an-email' }).expect(400);
+
+      expect(body).toMatchObject({ statusCode: 400, error: 'Bad Request' });
+      expect(body.message).toEqual(
+        expect.arrayContaining(['email must be an email']),
+      );
+    });
+
+    it("returns Nest's error body for malformed JSON", async () => {
+      const { body } = await signIn('{"email":').expect(400);
+
+      expect(body).toEqual({
+        statusCode: 400,
+        message: expect.any(String),
+        error: 'Bad Request',
+      });
+    });
+  });
+
   describe('errors', () => {
     it('lists validation errors in data.errors', async () => {
       const { body } = await http()
@@ -138,7 +201,7 @@ describe('REST response format (e2e)', () => {
 
     it('reports malformed JSON as a request error', async () => {
       const { body } = await http()
-        .post(`${API}/auth/signin`)
+        .post(`${API}/auth/signup`)
         .set('Content-Type', 'application/json')
         .send('{"email":')
         .expect(400);

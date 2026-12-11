@@ -5,7 +5,9 @@ import { ResponseEnvelopeInterceptor } from './common/http/response-envelope.int
 import { EnvelopeExceptionFilter } from './common/http/envelope-exception.filter';
 import { RedisIoAdapter } from './chats/redis-io.adapter';
 
-export const API_PREFIX = 'api/v1';
+import { API_PREFIX } from './config/api-prefix';
+
+export { API_PREFIX };
 
 // Shared by main.ts and the e2e suites so tests run the production pipeline.
 // Without REDIS_URL, Socket.IO keeps its in-memory, single-instance adapter.

@@ -6,8 +6,8 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import { Response } from 'express';
-import { FailureBody } from './response-envelope';
+import { Request, Response } from 'express';
+import { FailureBody, isRawResponseRoute } from './response-envelope';
 
 type HttpErrorBody = {
   message?: string | string[];
@@ -68,6 +68,20 @@ export function toFailureBody(exception: unknown, status: number): FailureBody {
   };
 }
 
+// Nest's own error body, for routes that keep their original format.
+export function toLegacyBody(exception: unknown, status: number): object {
+  if (exception instanceof HttpException) {
+    const body = exception.getResponse();
+    return typeof body === 'string'
+      ? { statusCode: status, message: body }
+      : body;
+  }
+  if (status < 500 && isMiddlewareHttpError(exception)) {
+    return { statusCode: status, message: exception.message };
+  }
+  return { statusCode: status, message: 'Internal server error' };
+}
+
 // REST only: the chat gateway has its own filter that acks socket errors.
 @Catch()
 export class EnvelopeExceptionFilter implements ExceptionFilter {
@@ -85,10 +99,10 @@ export class EnvelopeExceptionFilter implements ExceptionFilter {
       );
     }
 
-    host
-      .switchToHttp()
-      .getResponse<Response>()
-      .status(status)
-      .json(toFailureBody(exception, status));
+    const http = host.switchToHttp();
+    const body = isRawResponseRoute(http.getRequest<Request>())
+      ? toLegacyBody(exception, status)
+      : toFailureBody(exception, status);
+    http.getResponse<Response>().status(status).json(body);
   }
 }

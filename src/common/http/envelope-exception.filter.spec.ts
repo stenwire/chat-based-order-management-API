@@ -11,6 +11,7 @@ import {
   EnvelopeExceptionFilter,
   statusOf,
   toFailureBody,
+  toLegacyBody,
 } from './envelope-exception.filter';
 
 class QuantityDto {
@@ -91,21 +92,65 @@ describe('EnvelopeExceptionFilter', () => {
     });
   });
 
-  it('writes the body with the HTTP status code', () => {
+  const send = (exception: unknown, method: string, path: string) => {
     const json = jest.fn();
     const status = jest.fn(() => ({ json }));
     const host = {
       getType: () => 'http',
-      switchToHttp: () => ({ getResponse: () => ({ status }) }),
+      switchToHttp: () => ({
+        getRequest: () => ({ method, path }),
+        getResponse: () => ({ status }),
+      }),
     } as unknown as ArgumentsHost;
 
-    new EnvelopeExceptionFilter().catch(new BadRequestException('Nope'), host);
+    new EnvelopeExceptionFilter().catch(exception, host);
+    return { status, json };
+  };
+
+  it('writes the body with the HTTP status code', () => {
+    const { status, json } = send(
+      new BadRequestException('Nope'),
+      'GET',
+      '/api/v1/orders',
+    );
 
     expect(status).toHaveBeenCalledWith(400);
     expect(json).toHaveBeenCalledWith({
       status: 'failed',
       message: 'Nope',
       data: null,
+    });
+  });
+
+  describe('sign-in, which keeps its original error format', () => {
+    it("returns Nest's error body", () => {
+      const { status, json } = send(
+        new UnauthorizedException('Invalid credentials'),
+        'POST',
+        '/api/v1/auth/signin',
+      );
+
+      expect(status).toHaveBeenCalledWith(401);
+      expect(json).toHaveBeenCalledWith({
+        statusCode: 401,
+        message: 'Invalid credentials',
+        error: 'Unauthorized',
+      });
+    });
+
+    it('matches what Nest returned for middleware and unexpected errors', () => {
+      const parseError = Object.assign(new SyntaxError('Unexpected end'), {
+        statusCode: 400,
+      });
+
+      expect(toLegacyBody(parseError, 400)).toEqual({
+        statusCode: 400,
+        message: 'Unexpected end',
+      });
+      expect(toLegacyBody(new Error('db down'), 500)).toEqual({
+        statusCode: 500,
+        message: 'Internal server error',
+      });
     });
   });
 });

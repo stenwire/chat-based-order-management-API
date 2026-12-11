@@ -1,7 +1,16 @@
 import { applyDecorators, HttpStatus, SetMetadata, Type } from '@nestjs/common';
 import { ApiExtraModels, ApiResponse, getSchemaPath } from '@nestjs/swagger';
 
+import { API_PREFIX } from '../../config/api-prefix';
+
 export const RESPONSE_MESSAGE = 'http:response-message';
+
+// Kept in their original format for existing clients. Matched by path
+// because malformed-JSON errors are raised before a route is chosen.
+export const RAW_RESPONSE_ROUTES = new Set([`POST /${API_PREFIX}/auth/signin`]);
+
+export const isRawResponseRoute = (req: { method: string; path: string }) =>
+  RAW_RESPONSE_ROUTES.has(`${req.method} ${req.path.replace(/\/+$/, '')}`);
 export const DEFAULT_SUCCESS_MESSAGE = 'Request successful';
 
 export interface SuccessBody<T = unknown> {

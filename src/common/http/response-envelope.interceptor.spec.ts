@@ -15,11 +15,16 @@ describe('ResponseEnvelopeInterceptor', () => {
     return fn;
   };
 
-  const context = (type: string, fn = handler()) =>
+  const context = (
+    type: string,
+    fn = handler(),
+    request = { method: 'GET', path: '/api/v1/orders' },
+  ) =>
     ({
       getType: () => type,
       getHandler: () => fn,
       getClass: () => class {},
+      switchToHttp: () => ({ getRequest: () => request }),
     }) as unknown as ExecutionContext;
 
   const run = (ctx: ExecutionContext, value: unknown) =>
@@ -49,6 +54,15 @@ describe('ResponseEnvelopeInterceptor', () => {
     await expect(run(context('http'), undefined)).resolves.toMatchObject({
       data: null,
     });
+  });
+
+  it('leaves the sign-in response in its original format', async () => {
+    const tokens = { accessToken: 'a', refreshToken: 'r' };
+    const signIn = { method: 'POST', path: '/api/v1/auth/signin/' };
+
+    await expect(run(context('http', handler(), signIn), tokens)).resolves.toBe(
+      tokens,
+    );
   });
 
   it('leaves socket acks untouched', async () => {

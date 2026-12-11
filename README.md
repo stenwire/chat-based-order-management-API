@@ -35,7 +35,7 @@ The JSON document can be imported into Postman, Insomnia or a client generator. 
 
 ## Response format
 
-Every REST response, success or error, has the same three fields. The HTTP status code is unchanged.
+Every REST response, success or error, has the same three fields. The HTTP status code is unchanged. The one exception is `POST /api/v1/auth/signin`, which keeps its original format for existing clients: it returns `{ "accessToken", "refreshToken" }` directly, and errors as `{ "statusCode", "message", "error" }`.
 
 ```json
 { "status": "success", "message": "Order created", "data": { "id": "3f2b1c9e-…", "status": "REVIEW" } }
@@ -300,7 +300,7 @@ The e2e tests use their own database (your database name plus `_test`, migrated 
 
 These steps exercise every feature against the Docker stack. Start it with `make docker-up` (API on http://localhost:3000) and run the commands from the repository root in a terminal with `curl` and `jq`. Each run uses new email addresses, so you can repeat it. Any REST step can also be done in Swagger at http://localhost:3000/api/v1/docs.
 
-Every REST response has the form `{ "status", "message", "data" }` (see [Response format](#response-format)), so the commands below read results from `.data`.
+Every REST response except sign-in has the form `{ "status", "message", "data" }` (see [Response format](#response-format)), so the commands below read results from `.data`, and sign-in's tokens directly.
 
 ### 1. Accounts and tokens
 
@@ -318,7 +318,7 @@ CUST=$(signup customer); CT=$(echo "$CUST" | jq -r .data.accessToken)
 ST=$(signup stranger | jq -r .data.accessToken)
 make create-admin email=admin1-$RUN@example.com name=Admin1 password=password123
 make create-admin email=admin2-$RUN@example.com name=Admin2 password=password123
-A1=$(signin admin1 | jq -r .data.accessToken); A2=$(signin admin2 | jq -r .data.accessToken)
+A1=$(signin admin1 | jq -r .accessToken); A2=$(signin admin2 | jq -r .accessToken)   # sign-in isn't wrapped
 ```
 
 | Check | Command | Expected |
@@ -380,7 +380,7 @@ Open `chat.html` in two browser windows. Print the values to paste with `echo $C
 2. **Join.** Connect the customer (`$CT`) in one window and the assigned admin (`$AT`) in the other, both to `O1`. Each loads the chat history, and the status shows when the session expires.
 3. **Messages.** Messages appear in both windows. An empty or whitespace-only message is rejected, and the 11th message within 10 seconds gets a rate-limit error.
 4. **Older messages.** After more than 50 messages, reconnect and press **Load older messages**. Over REST: `curl -s "$BASE/chatrooms/$RID/messages?limit=2" -H "Authorization: Bearer $CT" | jq -c '.data | {hasMore, nextBefore}'`, then repeat with `&before=<nextBefore>`.
-5. **Reauthenticate.** Get a fresh token with `signin customer | jq -r .data.accessToken`, paste it into the customer's window and press **Reauthenticate**: the chat shows "Session extended until …". Pasting another user's token is refused, and the session carries on.
+5. **Reauthenticate.** Get a fresh token with `signin customer | jq -r .accessToken`, paste it into the customer's window and press **Reauthenticate**: the chat shows "Session extended until …". Pasting another user's token is refused, and the session carries on.
 6. **Expiry.** A window left connected warns at 14 minutes and is disconnected with "Access token expired" at 15.
 7. **Closing.** Check who may close the chat and what summary is accepted, then close it:
    - The other admin can't close it: `status -X PATCH $BASE/chatrooms/$RID/status -H "Authorization: Bearer $OT" -H "$J" -d '{"closingSummary":"x"}'` gives `403`.
@@ -456,14 +456,14 @@ make run-e2e-test   # e2e tests, against their own database and RabbitMQ vhost
 - Sign-up only creates `USER` accounts; admins are created or promoted with `make create-admin`.
 - The `chat.html` test client can reauthenticate before its token expires and connect to any server URL.
 - The Swagger docs cover every endpoint's request, response and error schemas, and the WebSocket protocol.
-- Every REST response, success or error, uses one format: `{ status, message, data }`.
+- Every REST response except sign-in, success or error, uses one format: `{ status, message, data }`.
 - CI runs lint, build, unit and e2e tests. The e2e tests use their own database and RabbitMQ vhost, and the API applies migrations on startup.
 
 ### Breaking changes
 
 Changes that existing clients must adapt to:
 
-- **Response format.** Every REST response is now wrapped as `{ status, message, data }` (see [Response format](#response-format)). The result moves into `data`, for example `accessToken` is now `data.accessToken`. Errors no longer have `statusCode` and `error`: `status` is `failed` or `error`, validation messages move from `message` to `data.errors`, and `currentStatus` moves to `data.currentStatus`. Socket acks and events are unchanged.
+- **Response format.** Every REST response except sign-in is now wrapped as `{ status, message, data }` (see [Response format](#response-format)); `POST /auth/signin` is unchanged. The result moves into `data`, for example sign-up and refresh return `data.accessToken` instead of `accessToken`. Errors no longer have `statusCode` and `error`: `status` is `failed` or `error`, validation messages move from `message` to `data.errors`, and `currentStatus` moves to `data.currentStatus`. Socket acks and events are unchanged.
 - **WebSocket authentication.** The handshake now requires an access token in `auth.token` (or an `Authorization: Bearer` header). The `uid` query parameter is ignored. Admins can only join rooms they are assigned to.
 - **Closing a chat.** Only the admin assigned to the room can close it, over the socket (`closeChat`) or `PATCH /api/v1/chatrooms/:id/status`. Other admins get `403`. Closing over REST now also moves the order to `PROCESSING`, as the socket close always did. Closing a room that is already closed returns success and changes nothing; the REST route used to return `400`. Over REST, `closingSummary` now follows the socket's rules: it is trimmed and must be 1 to 1,000 characters, so a whitespace-only or longer summary returns `400`.
 - **Order status changes.** `PATCH /api/v1/orders/:id` rejects `status` with `400`, and ignores a client-supplied `id` (as does order creation). `PATCH /api/v1/orders/:id/status` accepts only `COMPLETED`; any other value gets `400`, because `REVIEW → PROCESSING` happens only when the assigned admin closes the chat. An order that is not `PROCESSING` with a `CLOSED` chat gets `409 Conflict` (was `403`), with `currentStatus` in the body.

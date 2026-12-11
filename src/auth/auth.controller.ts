@@ -21,10 +21,11 @@ import {
 } from './decorators/get-current-user.decorator';
 import { Public } from './decorators/public.decorator';
 import { SuccessResponse } from '../common/http/response-envelope';
-import { ApiTags, ApiBody, ApiOperation } from '@nestjs/swagger';
+import { ApiTags, ApiBody, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import {
   ApiAccessToken,
   ApiError,
+  ApiLegacyError,
   ApiValidationError,
 } from '../docs/api-responses';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
@@ -58,15 +59,16 @@ export class AuthController {
   @ApiOperation({
     summary: 'Sign in',
     description:
-      'Returns a new token pair. Any refresh token issued earlier to this user stops working.',
+      'Returns a new token pair. Any refresh token issued earlier to this user stops working.\n\n' +
+      'Unlike every other endpoint, sign-in keeps its original response format for existing clients: the tokens are returned directly, not wrapped in `{ status, message, data }`, and errors use `{ statusCode, message, error }`.',
   })
-  @SuccessResponse('Signed in', {
+  @ApiResponse({
     status: HttpStatus.CREATED,
+    description: 'Signed in; the tokens, not wrapped',
     type: TokenDto,
-    description: 'Signed in',
   })
-  @ApiValidationError()
-  @ApiError(HttpStatus.UNAUTHORIZED, 'Wrong email or password')
+  @ApiLegacyError(HttpStatus.BAD_REQUEST, 'Invalid fields')
+  @ApiLegacyError(HttpStatus.UNAUTHORIZED, 'Wrong email or password')
   async signIn(@Body() dto: SignInDto) {
     return this.authService.signIn(dto);
   }

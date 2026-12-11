@@ -23,6 +23,22 @@ export class ErrorResponseDto {
   data: object | null;
 }
 
+// Nest's default error body, still used by POST /auth/signin.
+export class LegacyErrorResponseDto {
+  @ApiProperty({ example: 401 })
+  statusCode: number;
+
+  @ApiProperty({
+    oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+    description: 'One message, or one per failed rule for validation errors',
+    example: 'Invalid credentials',
+  })
+  message: string | string[];
+
+  @ApiPropertyOptional({ example: 'Unauthorized' })
+  error?: string;
+}
+
 export class ValidationErrorsDto {
   @ApiProperty({
     type: [String],

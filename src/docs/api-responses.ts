@@ -3,11 +3,15 @@ import { ApiBearerAuth, ApiResponse } from '@nestjs/swagger';
 import {
   ConflictResponseDto,
   ErrorResponseDto,
+  LegacyErrorResponseDto,
   ValidationErrorResponseDto,
 } from './error-response.dto';
 
 export const ApiError = (status: HttpStatus, description: string) =>
   ApiResponse({ status, description, type: ErrorResponseDto });
+
+export const ApiLegacyError = (status: HttpStatus, description: string) =>
+  ApiResponse({ status, description, type: LegacyErrorResponseDto });
 
 export const ApiConflict = (description: string) =>
   ApiResponse({
