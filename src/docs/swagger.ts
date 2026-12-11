@@ -53,7 +53,7 @@ Only the order's customer and the room's assigned admin can join. The token deci
 | --- | --- | --- |
 | \`message\` | \`SendMessageDto\` | \`SendMessageAckDto\` |
 | \`loadHistory\` | \`HistoryQueryDto\` (\`before\`, \`limit\`) | \`{ success: true }\` plus a \`MessagePageDto\` |
-| \`closeChat\` | \`CloseChatDto\` (assigned admin only) | \`{ success: true }\` |
+| \`closeChat\` | \`CloseChatDto\`: \`closingSummary\` trimmed, then 1 to 1,000 characters, as over REST (assigned admin only) | \`{ success: true }\` |
 | \`reauthenticate\` | \`ReauthenticateDto\` | \`ReauthenticateAckDto\` |
 
 Any failure is acked as \`SocketFailureAckDto\`. Each socket may send at most 10 messages per 10 seconds.

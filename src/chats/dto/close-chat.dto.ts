@@ -9,7 +9,7 @@ export class CloseChatDto {
   @ApiProperty({
     minLength: 1,
     maxLength: MAX_CLOSING_SUMMARY_LENGTH,
-    description: 'Trimmed before validation',
+    description: `Required. Leading and trailing spaces are removed first; what remains must be 1 to ${MAX_CLOSING_SUMMARY_LENGTH.toLocaleString('en-US')} characters. Stored on the room and sent to both sides in \`chatClosed\`. The same rule applies over REST and the socket.`,
     example: 'Agreed on two oak desks, delivery next week',
   })
   @Transform(trim)

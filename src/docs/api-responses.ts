@@ -12,8 +12,27 @@ export const ApiConflict = (description: string) =>
     type: ConflictResponseDto,
   });
 
-export const ApiValidationError = (description = 'Invalid request body') =>
-  ApiError(HttpStatus.BAD_REQUEST, description);
+// `examples` maps an example's title to the validation messages it returns.
+export const ApiValidationError = (
+  description = 'Invalid request body',
+  examples?: Record<string, string[]>,
+) =>
+  ApiResponse({
+    status: HttpStatus.BAD_REQUEST,
+    description,
+    type: ErrorResponseDto,
+    ...(examples && {
+      examples: Object.fromEntries(
+        Object.entries(examples).map(([summary, message]) => [
+          summary,
+          {
+            summary,
+            value: { statusCode: 400, message, error: 'Bad Request' },
+          },
+        ]),
+      ),
+    }),
+  });
 
 export const ApiNotFound = (what: string) =>
   ApiError(HttpStatus.NOT_FOUND, `${what} not found`);

@@ -10,7 +10,12 @@ type Operation = {
   requestBody?: { content: Record<string, { schema: { $ref?: string } }> };
   responses: Record<
     string,
-    { content?: Record<string, { schema: Record<string, any> }> }
+    {
+      content?: Record<
+        string,
+        { schema: Record<string, any>; examples?: Record<string, any> }
+      >;
+    }
   >;
 };
 
@@ -160,6 +165,29 @@ describe('OpenAPI document (e2e)', () => {
         });
       }
     }
+  });
+
+  it('documents the closing summary rules for REST and the socket', () => {
+    const [, close] = operations.find(
+      ([name]) => name === 'PATCH /api/v1/chatrooms/{id}/status',
+    )!;
+    const summary = (
+      component('#/components/schemas/CloseChatDto') as {
+        properties: Record<string, { minLength?: number; maxLength?: number }>;
+      }
+    ).properties.closingSummary;
+    const examples = close.responses['400'].content?.['application/json']
+      ?.examples as Record<string, { value: { message: string[] } }>;
+
+    expect(summary).toMatchObject({ minLength: 1, maxLength: 1000 });
+    expect(close.description).toContain('1 to 1,000 characters');
+    expect(Object.values(examples).map(({ value }) => value.message)).toEqual([
+      ['closingSummary cannot be empty'],
+      ['closingSummary must be shorter than or equal to 1000 characters'],
+    ]);
+    expect(doc.info.description).toMatch(
+      /`closeChat`[^\n]*1 to 1,000 characters/,
+    );
   });
 
   it('lists the socket payload schemas and describes the socket protocol', () => {

@@ -92,7 +92,8 @@ export class ChatRoomsController {
   @ApiOperation({
     summary: 'Close a chat (assigned admin)',
     description:
-      'Closes the room with a summary and moves its order to `PROCESSING` in one transaction, then notifies and disconnects everyone in the chat and publishes `ChatClosed`. Same as the socket `closeChat` event. Closing a closed room returns 200 and changes nothing.',
+      'Closes the room with a summary and moves its order to `PROCESSING` in one transaction, then notifies and disconnects everyone in the chat and publishes `ChatClosed`. Same as the socket `closeChat` event.\n\n' +
+      '`closingSummary` is trimmed, then must be 1 to 1,000 characters; the socket applies the same rule. Closing a closed room returns 200 and changes nothing, even with a different summary.',
   })
   @ApiRoomId()
   @ApiResponse({
@@ -102,6 +103,12 @@ export class ChatRoomsController {
   })
   @ApiValidationError(
     '`closingSummary` is missing, empty after trimming, or longer than 1,000 characters',
+    {
+      'Empty or whitespace-only summary': ['closingSummary cannot be empty'],
+      'Summary over 1,000 characters': [
+        'closingSummary must be shorter than or equal to 1000 characters',
+      ],
+    },
   )
   @ApiForbidden('Not the admin assigned to this room')
   @ApiNotFound('Chat room')
