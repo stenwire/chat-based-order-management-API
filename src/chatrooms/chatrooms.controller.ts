@@ -24,19 +24,26 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
-import {
-  ApiBearerAuth,
-  ApiOperation,
-  ApiTags,
-  ApiResponse,
-} from '@nestjs/swagger';
+import { ApiOperation, ApiTags, ApiResponse, ApiParam } from '@nestjs/swagger';
 import { GetCurrentUser } from '../auth/decorators/get-current-user.decorator';
-import { ChatRoomResponseDto } from './dto/chatrooms-response.dto'; // A DTO for response example
+import { ChatRoomDetailsDto } from './dto/chatroom-details.dto';
+import { MessagePageDto } from '../chats/dto/message.dto';
+import {
+  ApiAccessToken,
+  ApiConflict,
+  ApiForbidden,
+  ApiNotFound,
+  ApiValidationError,
+} from '../docs/api-responses';
+
+const ApiRoomId = () =>
+  ApiParam({ name: 'id', description: 'Chat room ID', format: 'uuid' });
+const NOT_YOURS = "Not the room's customer or an admin";
 
 @ApiTags('chatrooms')
 @Controller('chatrooms')
 @UseGuards(JwtAuthGuard, RolesGuard)
-@ApiBearerAuth()
+@ApiAccessToken()
 export class ChatRoomsController {
   constructor(
     private readonly chatRoomsService: ChatRoomsService,
@@ -46,30 +53,28 @@ export class ChatRoomsController {
   ) {}
 
   @Get()
-  @ApiOperation({ summary: 'Fetch all rooms (ADMIN only)' })
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'Successful response',
-    type: [ChatRoomResponseDto],
+  @ApiOperation({
+    summary: 'List all chat rooms (admin)',
+    description:
+      'Every room with its order, customer, assigned admin and messages. Messages here omit `user`.',
   })
-  @ApiResponse({ status: HttpStatus.FORBIDDEN, description: 'Forbidden' })
+  @ApiResponse({ status: HttpStatus.OK, type: [ChatRoomDetailsDto] })
+  @ApiForbidden('Not an admin')
   @Roles(UserRole.ADMIN)
   async findAll(@GetCurrentUser() user: { id: string; role: UserRole }) {
     return await this.chatRoomsService.findAll(user.id, user.role);
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Fetch one room (its customer or ADMIN)' })
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'Successful response',
-    type: ChatRoomResponseDto,
+  @ApiOperation({
+    summary: 'Get a chat room',
+    description:
+      'The room with its order, customer, assigned admin and every message. For its customer and admins.',
   })
-  @ApiResponse({ status: HttpStatus.FORBIDDEN, description: 'No access' })
-  @ApiResponse({
-    status: HttpStatus.NOT_FOUND,
-    description: 'Chat room not found',
-  })
+  @ApiRoomId()
+  @ApiResponse({ status: HttpStatus.OK, type: ChatRoomDetailsDto })
+  @ApiForbidden(NOT_YOURS)
+  @ApiNotFound('Chat room')
   async findOne(
     @Param('id') id: string,
     @GetCurrentUser() user: { id: string; role: UserRole },
@@ -86,23 +91,20 @@ export class ChatRoomsController {
 
   @Patch(':id/status')
   @ApiOperation({
-    summary:
-      'Close the chat room and move its order to PROCESSING (assigned ADMIN only)',
+    summary: 'Close a chat (assigned admin)',
+    description:
+      'Closes the room with a summary and moves its order to `PROCESSING` in one transaction, then notifies and disconnects everyone in the chat and publishes `ChatClosed`. Same as the socket `closeChat` event. Closing a closed room returns 200 and changes nothing.',
   })
+  @ApiRoomId()
   @ApiResponse({
     status: HttpStatus.OK,
-    description: 'Closed, or already closed (no change)',
-    type: ChatRoomResponseDto,
+    description: 'The closed room',
+    type: ChatRoomDetailsDto,
   })
-  @ApiResponse({ status: 400, description: 'Bad request' })
-  @ApiResponse({
-    status: HttpStatus.FORBIDDEN,
-    description: 'Not the assigned admin',
-  })
-  @ApiResponse({
-    status: HttpStatus.NOT_FOUND,
-    description: 'Chat room not found',
-  })
+  @ApiValidationError('`closingSummary` is missing or empty')
+  @ApiForbidden('Not the admin assigned to this room')
+  @ApiNotFound('Chat room')
+  @ApiConflict('The order is no longer in `REVIEW`')
   @Roles(UserRole.ADMIN)
   async closeChatRoom(
     @Param('id') id: string,
@@ -126,40 +128,36 @@ export class ChatRoomsController {
   @HttpCode(HttpStatus.OK)
   @Roles(UserRole.ADMIN)
   @ApiOperation({
-    summary: 'Assign an unassigned chat room to yourself (ADMIN only)',
+    summary: 'Claim an unassigned chat room (admin)',
+    description:
+      'Assigns a room that has no admin (its order was placed while no admin existed) to the caller. Claiming a room you already hold changes nothing.',
   })
+  @ApiRoomId()
   @ApiResponse({
     status: HttpStatus.OK,
     description: 'Claimed, or already yours',
-    type: ChatRoomResponseDto,
+    type: ChatRoomDetailsDto,
   })
-  @ApiResponse({
-    status: HttpStatus.CONFLICT,
-    description: 'Assigned to another admin, or closed',
-  })
-  @ApiResponse({
-    status: HttpStatus.NOT_FOUND,
-    description: 'Chat room not found',
-  })
+  @ApiForbidden('Not an admin')
+  @ApiNotFound('Chat room')
+  @ApiConflict('Assigned to another admin, or closed')
   async claim(@Param('id') id: string, @GetCurrentUser('id') adminId: string) {
     return this.chatRoomsService.claim(id, adminId);
   }
 
   @Get(':id/messages')
   @ApiOperation({
-    summary:
-      "Page through a room's messages, newest page first (owner or ADMIN)",
-  })
-  @ApiResponse({
-    status: HttpStatus.OK,
+    summary: "Page through a room's messages",
     description:
-      '`{ messages, hasMore, nextBefore }`; messages are oldest first',
+      "Returns the newest page first, with messages oldest first within the page. For older pages, pass the previous `nextBefore` as `before` until `hasMore` is false. For the room's customer and admins.",
   })
-  @ApiResponse({ status: HttpStatus.FORBIDDEN, description: 'No access' })
-  @ApiResponse({
-    status: HttpStatus.NOT_FOUND,
-    description: 'Chat room not found',
-  })
+  @ApiRoomId()
+  @ApiResponse({ status: HttpStatus.OK, type: MessagePageDto })
+  @ApiValidationError(
+    '`limit` outside 1-50, or `before` is not a message in this room',
+  )
+  @ApiForbidden(NOT_YOURS)
+  @ApiNotFound('Chat room')
   async messages(
     @Param('id') id: string,
     @Query(new ValidationPipe({ transform: true, whitelist: true }))
@@ -170,16 +168,15 @@ export class ChatRoomsController {
   }
 
   @Get('order/:orderId')
-  @ApiOperation({ summary: 'Fetch room order details' })
-  @ApiResponse({
-    status: HttpStatus.OK,
-    description: 'Successful response',
-    type: ChatRoomResponseDto,
+  @ApiOperation({
+    summary: "Get an order's chat room",
+    description:
+      "Looks the room up by its order ID. For the order's customer and admins.",
   })
-  @ApiResponse({
-    status: HttpStatus.NOT_FOUND,
-    description: 'Chat room not found',
-  })
+  @ApiParam({ name: 'orderId', description: 'Order ID', format: 'uuid' })
+  @ApiResponse({ status: HttpStatus.OK, type: ChatRoomDetailsDto })
+  @ApiForbidden("Not the order's customer or an admin")
+  @ApiNotFound('Order or chat room')
   async findByOrderId(
     @Param('orderId') orderId: string,
     @GetCurrentUser() user: { id: string; role: UserRole },

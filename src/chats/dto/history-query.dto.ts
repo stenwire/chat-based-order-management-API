@@ -6,13 +6,19 @@ export const HISTORY_PAGE_SIZE = 50;
 
 export class HistoryQueryDto {
   @ApiPropertyOptional({
-    description: 'Return messages older than this message ID',
+    format: 'uuid',
+    description:
+      "Return messages older than this message ID: the previous page's `nextBefore`",
   })
   @IsOptional()
   @IsUUID()
   before?: string;
 
-  @ApiPropertyOptional({ minimum: 1, maximum: HISTORY_PAGE_SIZE })
+  @ApiPropertyOptional({
+    minimum: 1,
+    maximum: HISTORY_PAGE_SIZE,
+    default: HISTORY_PAGE_SIZE,
+  })
   @IsOptional()
   @Type(() => Number)
   @IsInt()

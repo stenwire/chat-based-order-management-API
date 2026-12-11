@@ -18,25 +18,40 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '@prisma/client';
 import { GetCurrentUser } from '../auth/decorators/get-current-user.decorator';
+import { ApiTags, ApiOperation, ApiResponse, ApiParam } from '@nestjs/swagger';
+import { OrderDetailsDto, OrderResponseDto } from './dto/order-response.dto';
 import {
-  ApiTags,
-  ApiOperation,
-  ApiResponse,
-  ApiBearerAuth,
-} from '@nestjs/swagger';
-import { OrderResponseDto } from './dto/order-response.dto';
+  ApiAccessToken,
+  ApiConflict,
+  ApiForbidden,
+  ApiNotFound,
+  ApiValidationError,
+} from '../docs/api-responses';
+
+const ApiOrderId = () =>
+  ApiParam({ name: 'id', description: 'Order ID', format: 'uuid' });
+const NOT_YOURS = 'The order belongs to another customer';
 import { OrderStatusHistoryDto } from './dto/order-status-history.dto';
 
 @ApiTags('orders')
 @Controller(`orders`)
 @UseGuards(JwtAuthGuard, RolesGuard)
-@ApiBearerAuth()
+@ApiAccessToken()
 export class OrdersController {
   constructor(private readonly ordersService: OrdersService) {}
 
   @Post()
-  @ApiOperation({ summary: 'Create a new order' })
-  @ApiResponse({ status: HttpStatus.CREATED, type: OrderResponseDto })
+  @ApiOperation({
+    summary: 'Place an order',
+    description:
+      'Creates the order in `REVIEW` and opens its chat room, assigned to the admin with the fewest open chats (or unassigned if there are no admins). Publishes `OrderCreated`.',
+  })
+  @ApiResponse({
+    status: HttpStatus.CREATED,
+    description: 'The new order',
+    type: OrderResponseDto,
+  })
+  @ApiValidationError()
   async create(
     @Body() createOrderDto: CreateOrderDto,
     @GetCurrentUser() user: { id: string; role: UserRole },
@@ -45,16 +60,25 @@ export class OrdersController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'Get all orders' })
-  @ApiResponse({ status: HttpStatus.OK, type: [OrderResponseDto] })
+  @ApiOperation({
+    summary: 'List orders',
+    description:
+      "Customers get their own orders; admins get everyone's. Each includes its chat room and customer.",
+  })
+  @ApiResponse({ status: HttpStatus.OK, type: [OrderDetailsDto] })
   async findAll(@GetCurrentUser() user: { id: string; role: UserRole }) {
     return this.ordersService.findAll(user.id, user.role);
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get order by ID' })
-  @ApiResponse({ status: HttpStatus.OK, type: OrderResponseDto })
-  @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'Order not found' })
+  @ApiOperation({
+    summary: 'Get an order',
+    description: 'For its customer and admins.',
+  })
+  @ApiOrderId()
+  @ApiResponse({ status: HttpStatus.OK, type: OrderDetailsDto })
+  @ApiForbidden(NOT_YOURS)
+  @ApiNotFound('Order')
   async findOne(
     @Param('id') id: string,
     @GetCurrentUser() user: { id: string; role: UserRole },
@@ -63,13 +87,15 @@ export class OrdersController {
   }
 
   @Get(':id/history')
-  @ApiOperation({ summary: 'Status changes of an order, oldest first' })
-  @ApiResponse({ status: HttpStatus.OK, type: [OrderStatusHistoryDto] })
-  @ApiResponse({
-    status: HttpStatus.FORBIDDEN,
-    description: 'Neither the owner nor an admin',
+  @ApiOperation({
+    summary: "Get an order's status history",
+    description:
+      'Every status change, oldest first, starting with the creation entry (`from: null`). For its customer and admins.',
   })
-  @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'Order not found' })
+  @ApiOrderId()
+  @ApiResponse({ status: HttpStatus.OK, type: [OrderStatusHistoryDto] })
+  @ApiForbidden(NOT_YOURS)
+  @ApiNotFound('Order')
   async getHistory(
     @Param('id') id: string,
     @GetCurrentUser() user: { id: string; role: UserRole },
@@ -78,9 +104,16 @@ export class OrdersController {
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: 'Update order by ID' })
+  @ApiOperation({
+    summary: "Update an order's details",
+    description:
+      'Changes any of `description`, `specifications`, `quantity` and `metadata`. The status cannot be changed here: sending `status` returns 400.',
+  })
+  @ApiOrderId()
   @ApiResponse({ status: HttpStatus.OK, type: OrderResponseDto })
-  @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'Order not found' })
+  @ApiValidationError('Invalid fields, or `status` was sent')
+  @ApiForbidden(NOT_YOURS)
+  @ApiNotFound('Order')
   async update(
     @Param('id') id: string,
     @Body() updateOrderDto: UpdateOrderDto,
@@ -91,16 +124,23 @@ export class OrdersController {
 
   @Patch(':id/status')
   @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: 'Update order status to COMPLETED (Admin only)' })
-  @ApiResponse({ status: HttpStatus.OK, type: OrderResponseDto })
-  @ApiResponse({
-    status: HttpStatus.BAD_REQUEST,
-    description: 'Requested status cannot be set directly',
+  @ApiOperation({
+    summary: 'Complete an order (admin)',
+    description:
+      'Moves a `PROCESSING` order whose chat is closed to `COMPLETED` and publishes `OrderCompleted`. Only `COMPLETED` can be set; `PROCESSING` is reached by closing the chat.',
   })
+  @ApiOrderId()
   @ApiResponse({
-    status: HttpStatus.CONFLICT,
-    description: 'Order is not PROCESSING with a CLOSED chat',
+    status: HttpStatus.OK,
+    description: 'The completed order',
+    type: OrderResponseDto,
   })
+  @ApiValidationError('`status` is not `COMPLETED`')
+  @ApiForbidden('Not an admin')
+  @ApiNotFound('Order')
+  @ApiConflict(
+    'The order is not `PROCESSING` with a closed chat, for example because a concurrent request completed it first',
+  )
   async updateStatus(
     @Param('id') id: string,
     @Body() { status }: UpdateOrderStatusDto,
@@ -110,13 +150,20 @@ export class OrdersController {
   }
 
   @Delete(':id')
-  @ApiOperation({ summary: 'Delete order by ID' })
-  @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'Order not found' })
-  @ApiResponse({
-    status: HttpStatus.CONFLICT,
-    description: 'Order is no longer in REVIEW',
+  @ApiOperation({
+    summary: 'Delete an order',
+    description:
+      'Only while the order is in `REVIEW`. Also deletes its chat room and messages.',
   })
-  @ApiResponse({ status: HttpStatus.OK, type: OrderResponseDto })
+  @ApiOrderId()
+  @ApiResponse({
+    status: HttpStatus.OK,
+    description: 'The deleted order',
+    type: OrderDetailsDto,
+  })
+  @ApiForbidden(NOT_YOURS)
+  @ApiNotFound('Order')
+  @ApiConflict('The order is no longer in `REVIEW`')
   async remove(
     @Param('id') id: string,
     @GetCurrentUser() user: { id: string; role: UserRole },

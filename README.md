@@ -167,6 +167,8 @@ $ npm run start:dev
 
 > #### If you got everything right, you should be able to access the API docs here: http://localhost:3000/api/v1/docs
 
+The docs describe every endpoint's request body, responses and errors, and the WebSocket protocol (events and payload schemas). Press **Authorize** and paste an access token to try the protected endpoints; the token is kept across page reloads. The raw OpenAPI document is at http://localhost:3000/api/v1/docs-json.
+
 > #### If you got everything right, you should be able to access the web socket here: http://localhost:3000/api/v1/chat
 
 ### Admin accounts
@@ -395,6 +397,7 @@ make run-e2e-test   # e2e tests, against their own database and RabbitMQ vhost
 - Access tokens last 15 minutes, the configured `jwt.accessExpiresIn`, instead of a hard-coded 2 hours. Refresh tokens also read their lifetime from config (`jwt.refreshExpiresIn`, 7 days).
 - Sign-up only creates `USER` accounts; admins are created or promoted with `make create-admin`.
 - The `chat.html` test client can reauthenticate before its token expires and connect to any server URL.
+- The Swagger docs cover every endpoint's request, response and error schemas, and the WebSocket protocol.
 - CI runs lint, build, unit and e2e tests. The e2e tests use their own database and RabbitMQ vhost, and the API applies migrations on startup.
 
 ### Breaking changes
