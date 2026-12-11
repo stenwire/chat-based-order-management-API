@@ -15,6 +15,24 @@ Built with NestJS, TypeScript, Prisma, PostgreSQL, Socket.IO, Redis and RabbitMQ
 
 ---
 
+## API docs (Swagger)
+
+With the app running (see [Project setup](#project-setup)):
+
+| What | URL |
+| --- | --- |
+| Interactive docs (Swagger UI) | http://localhost:3000/api/v1/docs |
+| OpenAPI document (JSON) | http://localhost:3000/api/v1/docs-json |
+
+The docs cover:
+- every endpoint, with its access rules, request body, response, and the errors it can return
+- how authentication works and the order lifecycle
+- the WebSocket chat protocol, with its events and payload schemas under **Schemas**
+
+To call protected endpoints from the page, sign up or sign in with **Try it out**, press **Authorize**, and paste the `accessToken`. The token is kept across page reloads.
+
+The JSON document can be imported into Postman, Insomnia or a client generator. An e2e test fails if an endpoint loses its description, response schema, error responses or token requirement.
+
 ## Architecture
 
 ```mermaid
@@ -167,7 +185,7 @@ $ npm run start:dev
 
 > #### If you got everything right, you should be able to access the API docs here: http://localhost:3000/api/v1/docs
 
-The docs describe every endpoint's request body, responses and errors, and the WebSocket protocol (events and payload schemas). Press **Authorize** and paste an access token to try the protected endpoints; the token is kept across page reloads. The raw OpenAPI document is at http://localhost:3000/api/v1/docs-json.
+See [API docs (Swagger)](#api-docs-swagger) for what they cover and how to call protected endpoints from the page.
 
 > #### If you got everything right, you should be able to access the web socket here: http://localhost:3000/api/v1/chat
 
